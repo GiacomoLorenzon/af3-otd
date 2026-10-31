@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import time
 import json
 import os
 import random
@@ -27,6 +29,7 @@ SPLITS = {
     "validation": ("2024-05-09", "2025-12-31", 128, 4000),
     "test": ("2026-01-01", "2026-12-31", 256, 6000),
 }
+VALID_AA = frozenset("ACDEFGHIKLMNPQRSTVWY")
 console = Console()
 
 
@@ -116,6 +119,12 @@ def run_mmseqs(fasta: Path, directory: Path, image: str) -> Path:
     temporary = directory / "tmp"
     # easy-cluster refuses to reuse an existing output prefix. These are all
     # reproducible intermediates, so clear only its known outputs on reruns.
+    digest = hashlib.sha256(fasta.read_bytes()).hexdigest()
+    signature = directory / "clustering.sha256"
+    result = prefix.with_name(prefix.name + "_cluster.tsv")
+    if result.is_file() and signature.is_file() and signature.read_text() == digest:
+        console.print("[green]Reusing cached MMseqs2 clustering[/green]")
+        return result
     for suffix in ("_cluster.tsv", "_rep_seq.fasta", "_all_seqs.fasta"):
         prefix.with_name(prefix.name + suffix).unlink(missing_ok=True)
     shutil.rmtree(temporary, ignore_errors=True)
@@ -135,7 +144,8 @@ def run_mmseqs(fasta: Path, directory: Path, image: str) -> Path:
         raise RuntimeError("MMseqs2 or Docker is required for homology isolation")
     console.print("[bold]Clustering sequences with MMseqs2…[/bold]")
     subprocess.run(command, check=True)
-    return prefix.with_name(prefix.name + "_cluster.tsv")
+    signature.write_text(digest)
+    return result
 
 
 def cluster_map(path: Path) -> dict[str, str]:
@@ -147,44 +157,62 @@ def cluster_map(path: Path) -> dict[str, str]:
     return mapping
 
 
-def balanced_select(
-    candidates: list[dict[str, object]], count: int, used_clusters: set[str], seed: int,
-) -> list[dict[str, object]]:
+def candidate_order(candidates: list[dict[str, object]], seed: int) -> list[dict[str, object]]:
     rng = random.Random(seed)
-    bins = ((30, 100), (101, 200), (201, 300), (301, 384))
-    available = {bounds: [] for bounds in bins}
-    seen = set()
+    bins = ((30, 128), (129, 256), (257, 384), (385, 512))
+    groups = [[] for _ in bins]
     for row in candidates:
-        cluster = str(row["cluster"])
-        if cluster in used_clusters or cluster in seen:
-            continue
         length = len(str(row["sequence"]))
-        for bounds in bins:
-            if bounds[0] <= length <= bounds[1]:
-                available[bounds].append(row)
-                seen.add(cluster)
+        for i, (low, high) in enumerate(bins):
+            if low <= length <= high:
+                groups[i].append(row)
                 break
-    for values in available.values():
-        rng.shuffle(values)
-    selected = []
-    while len(selected) < count and any(available.values()):
-        for bounds in bins:
-            if available[bounds] and len(selected) < count:
-                selected.append(available[bounds].pop())
-    if len(selected) != count:
-        raise RuntimeError(f"only {len(selected)} cluster-isolated candidates for requested {count}")
-    used_clusters.update(str(row["cluster"]) for row in selected)
-    return selected
+    for group in groups:
+        rng.shuffle(group)
+    ordered = []
+    while any(groups):
+        for group in groups:
+            if group:
+                ordered.append(group.pop())
+    return ordered
 
 
 def chain_sequence(path: Path) -> tuple[str, str]:
     structure = gemmi.read_structure(str(path))
-    chain = max(structure[0], key=lambda item: len(item.get_polymer()))
+    if not len(structure):
+        raise ValueError("empty mmCIF structure")
+    chains = sorted(structure[0], key=lambda c: len(c.get_polymer()), reverse=True)
+    if not chains:
+        raise ValueError("no polymer chains")
+    chain = chains[0]
     letters = []
     for residue in chain.get_polymer():
         info = gemmi.find_tabulated_residue(residue.name)
-        letters.append(info.one_letter_code.upper() if info.is_amino_acid() else "X")
+        letter = info.one_letter_code.upper() if info.is_amino_acid() else "X"
+        letters.append(letter)
     return "".join(letters), chain.name
+
+
+def download_and_validate(row: dict[str, object], experimental: Path) -> tuple[str, str, Path]:
+    protein_id = str(row["protein_id"])
+    cif = experimental / f"{protein_id}.cif"
+    for attempt in range(3):
+        try:
+            if not cif.is_file() or cif.stat().st_size == 0:
+                response = requests.get(f"{FILES_URL}/{protein_id.upper()}.cif", timeout=180)
+                response.raise_for_status()
+                temporary = cif.with_suffix(".cif.part")
+                temporary.write_bytes(response.content)
+                temporary.replace(cif)
+            sequence, chain = chain_sequence(cif)
+            if not (30 <= len(sequence) <= 512 and set(sequence) <= VALID_AA):
+                raise ValueError(f"observed sequence L={len(sequence)}, invalid={set(sequence)-VALID_AA}")
+            return sequence, chain, cif
+        except (requests.RequestException, OSError) as exc:
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+    raise RuntimeError("unreachable")
 
 
 def main() -> None:
@@ -193,20 +221,27 @@ def main() -> None:
     parser.add_argument("--resolution", type=float, default=3.5)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--mmseqs-image", default="ghcr.io/soedinglab/mmseqs2:latest")
+    parser.add_argument("--refresh-metadata", action="store_true")
     args = parser.parse_args()
     args.data_dir.mkdir(parents=True, exist_ok=True)
 
-    candidates = []
-    for split, (start, stop, _, limit) in SPLITS.items():
-        console.print(f"[bold]{split}[/bold] · querying releases {start} through {stop}")
-        ids = search(start, stop, args.resolution, limit)
-        rows = metadata(ids)
-        for row in rows:
-            sequence = str(row["sequence"])
-            if 30 <= len(sequence) <= 384 and "X" not in sequence:
-                row["split"] = split
-                candidates.append(row)
-        console.print(f"  retained {sum(row['split'] == split for row in candidates)} candidates")
+    metadata_cache = args.data_dir / "rcsb_candidates.json"
+    if metadata_cache.is_file() and not args.refresh_metadata:
+        candidates = json.loads(metadata_cache.read_text())
+        console.print(f"[green]Loaded {len(candidates)} cached candidates[/green]")
+    else:
+        candidates = []
+        for split, (start, stop, _, limit) in SPLITS.items():
+            console.print(f"[bold]{split}[/bold] · querying releases {start} through {stop}")
+            ids = search(start, stop, args.resolution, limit)
+            rows = metadata(ids)
+            for row in rows:
+                sequence = str(row["sequence"])
+                if 30 <= len(sequence) <= 512 and set(sequence) <= VALID_AA:
+                    row["split"] = split
+                    candidates.append(row)
+            console.print(f"  retained {sum(row['split'] == split for row in candidates)} candidates")
+        metadata_cache.write_text(json.dumps(candidates))
 
     cluster_dir = args.data_dir / ".mmseqs"
     cluster_dir.mkdir(exist_ok=True)
@@ -217,48 +252,66 @@ def main() -> None:
         key = f"{row['split']}|{row['protein_id']}"
         row["cluster"] = clusters.get(key, key)
 
-    used_clusters: set[str] = set()
-    selected = []
-    # Protect the held-out sets first, then exclude their clusters from train.
-    for offset, split in enumerate(("test", "validation", "train")):
-        count = SPLITS[split][2]
-        pool = [row for row in candidates if row["split"] == split]
-        chosen = balanced_select(pool, count, used_clusters, args.seed + offset)
-        selected.extend(chosen)
-        console.print(f"[green]{split}: selected {len(chosen)} proteins[/green]")
-
     experimental = args.data_dir / "experimental"
     inputs = args.data_dir / "af3_inputs"
     experimental.mkdir(exist_ok=True)
     inputs.mkdir(exist_ok=True)
+    used_clusters: set[str] = set()
+    selected_ids: set[str] = set()
     output_rows = []
-    for row in track(selected, description="Downloading structures and writing AF3 jobs"):
-        protein_id = str(row["protein_id"])
-        cif = experimental / f"{protein_id}.cif"
-        if not cif.is_file():
-            response = requests.get(f"{FILES_URL}/{protein_id.upper()}.cif", timeout=180)
-            response.raise_for_status()
-            cif.write_bytes(response.content)
-        sequence, chain = chain_sequence(cif)
-        if not 30 <= len(sequence) <= 384 or "X" in sequence:
-            raise RuntimeError(f"selected structure became invalid after download: {protein_id}")
-        job_path = inputs / f"{protein_id}.json"
-        job_path.write_text(json.dumps({
-            "name": protein_id,
-            "sequences": [{"protein": {"id": "A", "sequence": sequence}}],
-            "modelSeeds": [1], "dialect": "alphafold3", "version": 1,
-        }, indent=2) + "\n")
-        output_rows.append({
-            "protein_id": protein_id,
-            "release_date": row["release_date"],
-            "experimental_method": row["experimental_method"],
-            "resolution_angstrom": row["resolution_angstrom"],
-            "target_cif": str(cif), "target_chain": chain,
-            "sequence": sequence, "split": row["split"],
-            "af3_input_json": str(job_path),
-        })
+    rejected = []
+    # Hold-out splits are reserved first, so their clusters cannot leak into train.
+    for offset, split in enumerate(("test", "validation", "train")):
+        target = SPLITS[split][2]
+        pool = candidate_order([r for r in candidates if r["split"] == split], args.seed + offset)
+        chosen = 0
+        for row in track(pool, description=f"Validating {split}"):
+            if chosen >= target:
+                break
+            cluster = str(row["cluster"])
+            protein_id = str(row["protein_id"])
+            if cluster in used_clusters or protein_id in selected_ids:
+                continue
+            try:
+                sequence, chain, cif = download_and_validate(row, experimental)
+            except (ValueError, requests.RequestException, OSError, RuntimeError) as exc:
+                console.print(f"[yellow]Skipping {protein_id}: {exc}[/yellow]")
+                rejected.append({"protein_id": protein_id, "split": split, "reason": str(exc)})
+                continue
+            job_path = inputs / f"{protein_id}.json"
+            job_path.write_text(json.dumps({
+                "name": protein_id,
+                "sequences": [{"protein": {"id": "A", "sequence": sequence}}],
+                "modelSeeds": [1], "dialect": "alphafold3", "version": 1,
+            }, indent=2) + "\n")
+            output_rows.append({
+                "protein_id": protein_id,
+                "release_date": row["release_date"],
+                "experimental_method": row["experimental_method"],
+                "resolution_angstrom": row["resolution_angstrom"],
+                "target_cif": str(cif), "target_chain": chain,
+                "sequence": sequence, "split": split,
+                "af3_input_json": str(job_path),
+            })
+            used_clusters.add(cluster)
+            selected_ids.add(protein_id)
+            chosen += 1
+        console.print(f"[green]{split}: validated {chosen}/{target}[/green]")
+        if chosen != target:
+            raise RuntimeError(f"Not enough valid cluster-isolated structures for {split}: {chosen}/{target}")
+
+    if rejected:
+        with (args.data_dir / "rejected_structures.csv").open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["protein_id", "split", "reason"])
+            writer.writeheader()
+            writer.writerows(rejected)
 
     output_rows.sort(key=lambda row: (row["split"], row["protein_id"]))
+    assert len(output_rows) == sum(spec[2] for spec in SPLITS.values())
+    valid_jobs = {row["protein_id"] for row in output_rows}
+    for stale in inputs.glob("*.json"):
+        if stale.stem not in valid_jobs:
+            stale.unlink()
     manifest = args.data_dir / "manifest_candidates.csv"
     with manifest.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=output_rows[0])

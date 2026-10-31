@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import shutil
@@ -74,84 +75,91 @@ def main() -> None:
     parser.add_argument("--image", default="alphafold3")
     parser.add_argument("--poll-seconds", type=float, default=5.0)
     parser.add_argument("--log", type=Path)
+    parser.add_argument("--retries", type=int, default=1)
     args = parser.parse_args()
-
+    if args.retries < 0:
+        parser.error("--retries must be non-negative")
     inputs = sorted(args.input_dir.glob("*.json"))
     if not inputs:
-        raise FileNotFoundError(
-            f"no AF3 JSON jobs in {args.input_dir}. Prepare them first with:\n"
-            "  PYTHONPATH=src .venv313/bin/python "
-            "workflows/prepare_dataset_2048_128_256.py "
-            "--data-dir data/inference_2048_128_256"
-        )
+        raise FileNotFoundError(f"No JSON jobs in {args.input_dir}")
     jobs = {job_name(path): path for path in inputs}
     if len(jobs) != len(inputs):
-        raise ValueError("duplicate AF3 job names")
-
+        raise ValueError("Duplicate AF3 job names")
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    pending = {name: path for name, path in jobs.items() if not complete(args.output_dir, name)}
-    if not pending:
-        console.print(f"[green]All {len(jobs)} AF3 jobs are already complete.[/green]")
-        return
-
-    staging = args.output_dir / ".pending_inputs"
-    if staging.exists():
-        shutil.rmtree(staging)
-    staging.mkdir()
-    for name, source in pending.items():
-        shutil.copyfile(source, staging / f"{name}.json")
-
-    log_path = args.log or args.output_dir / "alphafold3.log"
-    command = docker_command(staging, args.output_dir, args.image)
-    console.print(
-        f"[bold]AlphaFold 3[/bold] · {len(jobs) - len(pending)} complete · "
-        f"{len(pending)} pending · log [cyan]{log_path}[/cyan]"
-    )
-
+    staging = args.output_dir / ".single_job_input"
+    staging.mkdir(exist_ok=True)
+    log_dir = args.output_dir / "logs"
+    log_dir.mkdir(exist_ok=True)
+    failures = []
+    done = sum(complete(args.output_dir, name) for name in jobs)
+    console.print(f"AF3 jobs: {len(jobs)}, already complete: {done}, pending: {len(jobs)-done}")
     columns = (
         SpinnerColumn(), TextColumn("{task.description}"), BarColumn(),
         MofNCompleteColumn(), TimeElapsedColumn(), TimeRemainingColumn(),
         TextColumn("{task.fields[current]}"),
     )
-    process = None
     try:
-        with log_path.open("a") as log, Progress(*columns, console=console) as progress:
-            task = progress.add_task(
-                "AF3 inference", total=len(jobs), completed=len(jobs) - len(pending),
-                current="starting container",
-            )
-            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-            last_done: set[str] = set(jobs) - set(pending)
-            while process.poll() is None:
-                done = {name for name in jobs if complete(args.output_dir, name)}
-                newest = sorted(done - last_done)
-                progress.update(
-                    task, completed=len(done),
-                    current=(newest[-1].upper() if newest else "running"),
-                )
-                last_done = done
-                time.sleep(args.poll_seconds)
-            done = {name for name in jobs if complete(args.output_dir, name)}
-            progress.update(task, completed=len(done), current="finished")
+        with Progress(*columns, console=console) as progress:
+            task = progress.add_task("AF3 inference", total=len(jobs), completed=done, current="starting")
+            for name, source in jobs.items():
+                if complete(args.output_dir, name):
+                    continue
+                success = False
+                for attempt in range(args.retries + 1):
+                    if complete(args.output_dir, name):
+                        success = True
+                        break
+                    # Only an incomplete directory for THIS job is cleared.
+                    directory = args.output_dir / name
+                    if directory.exists():
+                        shutil.rmtree(directory)
+                    for previous in staging.glob("*.json"):
+                        previous.unlink()
+                    shutil.copyfile(source, staging / f"{name}.json")
+                    command = docker_command(staging, args.output_dir, args.image)
+                    log_path = log_dir / f"{name}.log"
+                    progress.update(task, current=f"{name} attempt {attempt+1}")
+                    with log_path.open("a") as log:
+                        log.write(f"\n=== Attempt {attempt+1} ===\n")
+                        log.flush()
+                        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+                        try:
+                            while process.poll() is None:
+                                time.sleep(args.poll_seconds)
+                        except KeyboardInterrupt:
+                            process.send_signal(signal.SIGINT)
+                            try:
+                                process.wait(timeout=20)
+                            except subprocess.TimeoutExpired:
+                                process.terminate()
+                            raise
+                        code = process.wait()
+                    if code == 0 and complete(args.output_dir, name):
+                        success = True
+                        break
+                    console.print(f"[yellow]{name} failed on attempt {attempt+1} (exit {code}), log: {log_path}[/yellow]")
+                if success:
+                    done += 1
+                    progress.update(task, completed=done, current=name)
+                else:
+                    failures.append({"protein_id": name, "log": str(log_dir / f"{name}.log")})
+            progress.update(task, current="finished")
     except KeyboardInterrupt:
-        if process is not None and process.poll() is None:
-            process.send_signal(signal.SIGINT)
-            try:
-                process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-        raise SystemExit("Interrupted; rerun the same command to resume.")
+        console.print("Interrupted. Rerun the same command to resume completed jobs.")
+        raise SystemExit(130)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-
-    missing = sorted(name for name in jobs if not complete(args.output_dir, name))
-    if process is None or process.returncode != 0 or missing:
-        preview = ", ".join(name.upper() for name in missing[:12])
-        raise SystemExit(
-            f"AF3 stopped with code {None if process is None else process.returncode}; "
-            f"{len(missing)} incomplete ({preview}). Inspect {log_path} and rerun to resume."
-        )
-    console.print(f"[green]Completed all {len(jobs)} AF3 jobs.[/green]")
+    failure_file = args.output_dir / "failed_jobs.csv"
+    if failures:
+        with failure_file.open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["protein_id", "log"])
+            writer.writeheader()
+            writer.writerows(failures)
+    else:
+        failure_file.unlink(missing_ok=True)
+    console.print(f"Completed: {done}/{len(jobs)}; failed: {len(failures)}")
+    if failures:
+        raise SystemExit(f"{len(failures)} jobs failed; see {failure_file}")
 
 
 if __name__ == "__main__":
