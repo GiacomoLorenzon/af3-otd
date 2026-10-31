@@ -1,0 +1,13 @@
+.venv*/
+data/
+runs/
+external/alphafold3/
+__pycache__/
+*.pyc
+*.log
+logs/
+.tools/
+.codex
+.pytest_cache/
+.aws/
+.agents/

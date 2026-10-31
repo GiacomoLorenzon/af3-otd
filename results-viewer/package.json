@@ -1,0 +1,22 @@
+{
+  "name": "otd-results-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "catalog": "node scripts/rebuild_catalog.mjs",
+    "sync": "../.venv313/bin/python scripts/refresh_runs.py",
+    "predev": "npm run sync",
+    "dev": "vite --host 0.0.0.0",
+    "prebuild": "npm run sync",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "ingest": "../.venv313/bin/python scripts/export_run.py"
+  },
+  "dependencies": {
+    "molstar": "^5.13.1"
+  },
+  "devDependencies": {
+    "vite": "^7.1.7"
+  }
+}

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>OTD Structure Report</title>
+    <script>window.MathJax = {tex: {inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']]}, svg: {fontCache: 'global'}};</script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="masthead"><a class="wordmark" href="#top"><img class="brand-icon" src="/icon-mark.png" alt=""><span>OTD / AF3</span></a><span>STRUCTURE AND UNCERTAINTY EXPLORER</span></header>
+      <section class="intro" id="top">
+        <p class="kicker">Optimal Transport Dropout / AlphaFold 3</p>
+        <h1>Postprocessing explorer</h1>
+        <p class="lede">Reliable predictions require more than accuracy: they require an understanding of uncertainty. Optimal Transport Dropout (OTD) is a probabilistic framework that extends conventional dropout by learning structured, dependent perturbations through optimal transport. Rather than producing a single deterministic prediction, OTD generates a flexible predictive distribution, trained using the Energy Score and regularised by transport kinetic energy.</p>
+        <p class="lede">This interactive viewer explores how OTD captures predictive variability, spatial dependencies and uncertainty in complex scientific models, with a particular focus on protein structure prediction using AlphaFold.</p>
+        <div class="intro-formula" aria-label="Example rendered model objective">\[\mathcal{L}_{\mathrm{OTD}}=\mathrm{ES}_{\mathrm{lDDT}}+\lambda_{\mathrm{PAE}}\,\mathrm{ES}_{\mathrm{PAE}}+\lambda_{K}\,\mathcal{K}\]</div>
+        <div class="top-pickers">
+          <label class="protein-picker"><span>Model</span><select id="model-select" aria-label="Select model"></select></label>
+          <label class="protein-picker"><span>Checkpoint</span><select id="checkpoint-select" aria-label="Select checkpoint"></select></label>
+          <div class="refresh-picker" id="refresh-picker" hidden>
+            <button id="refresh-models" type="button" aria-label="Refresh models" title="Refresh models">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 7.5A8.5 8.5 0 0 0 5.1 5.1L3 7.2"/>
+                <path d="M3 3.5v3.7h3.7"/>
+                <path d="M4 16.5a8.5 8.5 0 0 0 14.9 2.4L21 16.8"/>
+                <path d="M21 20.5v-3.7h-3.7"/>
+              </svg>
+            </button>
+            <span id="refresh-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+        <div class="top-pickers protein-row"><label class="protein-picker"><span>Protein</span><select id="protein-select" aria-label="Select protein"></select></label></div>
+      </section>
+
+      <section class="protein-overview card">
+        <div class="protein-identity"><p class="kicker">Selected protein</p><h2 id="protein-title">Loading…</h2><div class="protein-meta"><span><b id="residue-count">—</b> residues</span><span><b id="sample-count">—</b> samples</span></div></div>
+        <div class="headline-scores"><div><span>OTD pLDDT <i class="rho">ρ</i></span><b id="headline-plddt">—</b></div><div><span>OTD PAE <i class="rho">ρ</i></span><b id="headline-pae">—</b></div></div>
+      </section>
+
+      <section class="viewer-shell card">
+        <div class="section-head"><div><p class="kicker">Ensemble mean</p><h3>Predicted structure</h3></div><button id="reset-view">Reset view</button></div>
+        <div id="viewer"></div><p class="caption">Mean coordinates across the stochastic ensemble. Drag to rotate and scroll to zoom.</p>
+      </section>
+
+      <section class="viewer-comparison" aria-label="OTD and AF3 confidence comparison">
+        <div class="comparison-grid"><article class="card compare"><p class="kicker">pLDDT error · Spearman <i class="rho">ρ</i></p><div id="lddt-bars"></div></article><article class="card compare"><p class="kicker">Directional PAE · Spearman <i class="rho">ρ</i></p><div id="pae-bars"></div></article></div>
+      </section>
+
+      <section class="loss-section section-block compact-section">
+        <div class="section-copy"><p class="kicker">Training objective</p><h2>Training and validation losses</h2><p>The aggregate objective is shown across epochs with best and last checkpoints. Weighted components are reported separately below.</p></div>
+        <article class="card loss-card"><div class="section-head"><h3>Aggregate objective</h3><span>Epoch</span></div><div id="loss-chart"></div></article>
+        <div class="loss-components" id="loss-components"></div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-copy"><p class="kicker">Residue confidence · <span id="active-checkpoint-profile">—</span> checkpoint</p><h2>OTD pLDDT and ensemble dispersion</h2><p>All confidence curves use an error convention, so predicted and observed profiles share one axis. The ensemble dispersion remains on the right-hand axis.</p></div>
+        <div class="analysis-grid"><article class="card chart-card"><div class="section-head"><h3>Residue error profile</h3><span>Residue</span></div><canvas id="profile-chart" height="280"></canvas><div class="legend"><span><i class="black"></i>100 − OTD pLDDT</span><span><i class="red"></i>Observed error</span><span><i class="gray dashed"></i><span class="epsilon">ε<sub>D</sub></span> (Å)</span></div></article><article class="card metric-table-card"><h3>Confidence indices</h3><div id="lddt-table"></div></article></div>
+        <div class="structure-grid">
+          <div class="viewer-column"><article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">OTD confidence</p><h3>Structure coloured by pLDDT</h3></div><button id="reset-confidence-view">Reset</button></div><div class="mini-viewer" id="confidence-viewer"></div></article><div class="viewer-legend"><strong>pLDDT</strong><div class="legend-rows confidence-bands" aria-label="pLDDT colour legend"><span class="very-low">&lt; 50</span><span class="low">50–70</span><span class="confident">70–90</span><span class="very-high">90–100</span></div></div></div>
+          <div class="viewer-column"><article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">Realised fit</p><h3>Structure coloured by observed error</h3></div><button id="reset-error-view">Reset</button></div><div class="mini-viewer" id="error-viewer"></div></article><div class="viewer-legend"><strong>Observed error</strong><div class="legend-rows error-bands" aria-label="Observed error colour legend"><span class="error-0">0–25%</span><span class="error-25">25–50%</span><span class="error-50">50–75%</span><span class="error-75">75–100%</span></div></div></div>
+        </div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-copy"><p class="kicker">Pairwise alignment error · <span id="active-checkpoint-pae">—</span> checkpoint</p><h2>PAE, matrix against matrix</h2><p>AF3 and OTD use the same directional convention: row is the alignment frame and column is the measured residue. Dark green denotes low expected alignment error, matching the AlphaFold convention.</p></div>
+        <div class="matrix-grid">
+          <article class="card matrix-card"><div class="section-head"><h3>AF3 PAE</h3><span id="af3-matrix-max">—</span></div><canvas id="af3-pae-matrix" width="620" height="620"></canvas><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
+          <article class="card matrix-card"><div class="section-head"><h3>OTD PAE</h3><span id="otd-matrix-max">—</span></div><canvas id="otd-pae-matrix" width="620" height="620"></canvas><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
+          <article class="card metric-table-card pae-index-card"><h3>PAE indices</h3><div id="pae-table"></div></article>
+        </div>
+      </section>
+
+      <section class="section-block"><div class="section-copy"><p class="kicker">Internal consistency</p><h2>Does the ensemble disagree where it is wrong?</h2><p>Internal consistency compares ensemble disagreement with realised fitting error, independently at residue and pair level.</p></div><div class="consistency-grid" id="consistency-cards"></div><div class="consistency-visual-grid"><article class="card chart-card consistency-profile-card"><div class="section-head"><h3>Residue profile</h3><span>Residue →</span></div><canvas id="consistency-profile-chart" height="260"></canvas><div class="legend"><i class="black"></i>Realised error ε<sub>F</sub> <i class="gray"></i>Ensemble disagreement ε<sub>D</sub></div></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise realised error ε<sub>F</sub></h3><span id="pair-fit-max">—</span></div><canvas id="pair-fit-matrix" width="620" height="620"></canvas></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise disagreement ε<sub>D</sub></h3><span id="pair-dispersion-max">—</span></div><canvas id="pair-dispersion-matrix" width="620" height="620"></canvas></article></div></section>
+
+      <section class="section-block global-section" id="global-results">
+        <div class="section-copy"><p class="kicker">Global statistics</p><h2>Results across the held-out set</h2><p>Macro averages every protein equally, pooled combines all observations, and between proteins measures whether mean difficulty is ranked correctly.</p></div>
+        <article class="card global-card"><div class="table-heading"><h3>Aggregate correlations</h3><span>Spearman <i class="rho">ρ</i></span></div><div class="table-scroll"><table id="global-table"></table></div></article>
+        <article class="card global-card"><div class="table-heading"><h3>Per-protein scores</h3><span>Select a protein to inspect it</span></div><div class="table-scroll protein-table-scroll"><table id="protein-table"></table></div></article>
+      </section>
+      <footer>OTD · STRUCTURE AND UNCERTAINTY EXPLORER</footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

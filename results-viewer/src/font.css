@@ -1,0 +1,43 @@
+@font-face {
+  font-family: 'CMU Sans Serif';
+  src: url('/fonts/cmunss.otf') format('opentype');
+  font-style: normal;
+  font-weight: 300 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'CMU Sans Serif';
+  src: url('/fonts/cmunsx.otf') format('opentype');
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: swap;
+}
+
+html,
+body,
+button,
+input,
+select,
+textarea,
+.brand,
+.search input,
+.sidebar-meta,
+.protein-item .n,
+.protein-item strong,
+.protein-item small,
+.sidebar footer,
+.eyebrow,
+.status,
+.segmented button,
+.metric label,
+.metric b,
+.metric small,
+.viewer-legend,
+.chart-legend,
+.unit,
+.scale,
+.summary-panel table,
+.micro {
+  font-family: 'CMU Sans Serif', sans-serif !important;
+}

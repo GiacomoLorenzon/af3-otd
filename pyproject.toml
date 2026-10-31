@@ -1,0 +1,15 @@
+[project]
+name = "af3-posthoc-otd"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "jax>=0.8", "flax>=0.12", "optax>=0.2", "numpy>=1.26",
+  "gemmi>=0.7", "biopython>=1.84", "requests>=2.32", "rich>=14",
+  "optimal-transport-dropout @ https://anonymous.4open.science/api/repo/optimal-transport-dropout/zip",
+]
+
+[project.optional-dependencies]
+postprocess = ["scipy>=1.13", "matplotlib>=3.9", "py3Dmol>=2.5", "jupyterlab>=4.4"]
+
+[project.scripts]
+af3-otd-train = "af3_otd.training:main"
