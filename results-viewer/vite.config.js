@@ -53,4 +53,8 @@ function refreshRuns() {
   };
 }
 
-export default defineConfig({ plugins: [refreshRuns()] });
+export default defineConfig(({ mode }) => ({
+  base: mode === 'demo' ? '/af3-otd/' : '/',
+  publicDir: mode === 'demo' ? 'public-demo' : 'public',
+  plugins: [refreshRuns()],
+}));

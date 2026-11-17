@@ -4,17 +4,23 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>OTD Structure Report</title>
-    <script type="module" crossorigin src="/assets/index-BF8Mq6i3.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CeBrUFLl.css">
+    <script>window.MathJax = {tex: {inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']]}, svg: {fontCache: 'global'}};</script>
+    <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+    <script type="module" crossorigin src="/af3-otd/assets/index-DUM0rKO7.js"></script>
+    <link rel="stylesheet" crossorigin href="/af3-otd/assets/index-DBIaEGW_.css">
   </head>
   <body>
     <main class="page">
-      <header class="masthead"><a class="wordmark" href="#top">OTD / AF3</a><span>STRUCTURE AND UNCERTAINTY EXPLORER</span></header>
+      <header class="masthead"><a class="wordmark" href="#top"><img class="brand-icon" src="/af3-otd/icon-mark.png" alt=""><span>OTD / AF3</span></a><span>STRUCTURE AND UNCERTAINTY EXPLORER</span></header>
       <section class="intro" id="top">
-        <p class="kicker">Optimal Transport Dropout / AlphaFold 3</p>
-        <h1>Postprocessing explorer</h1>
-        <p class="lede">Reliable predictions require more than accuracy: they require an understanding of uncertainty. Optimal Transport Dropout (OTD) is a probabilistic framework that extends conventional dropout by learning structured, dependent perturbations through optimal transport. Rather than producing a single deterministic prediction, OTD generates a flexible predictive distribution, trained using the Energy Score and regularised by transport kinetic energy.</p>
-        <p class="lede">This interactive viewer explores how OTD captures predictive variability, spatial dependencies and uncertainty in complex scientific models, with a particular focus on protein structure prediction using AlphaFold.</p>
+        <p class="kicker">AlphaFold 3 / Structural uncertainty</p>
+        <h1>Beyond a single AF3 structure</h1>
+        <p class="lede">AlphaFold 3 provides a highly informative structural prediction together with confidence estimates such as pLDDT and PAE. Its output is nevertheless centred on a single predicted structure, while many downstream questions require a distribution: which regions may move together, where alternative conformations remain plausible, and whether uncertainty increases where the prediction is wrong.</p>
+        <p class="lede">We use the AF3 structure and its internal representations as the condition for Optimal Transport Dropout. The model learns structured backbone perturbations around that prediction, turning one AF3 result into a calibrated ensemble without discarding the geometric information already captured by AlphaFold.</p>
+      </section>
+
+      <section class="viewer-intro" id="otd-viewer">
+        <div class="section-copy wide-copy"><p class="kicker">Interactive analysis</p><h2>OTD viewer</h2><p>Select a trained model, checkpoint and protein. The panels below connect the stochastic structural ensemble to residue confidence, directional PAE and internal consistency on the held-out set.</p></div>
         <div class="top-pickers">
           <label class="protein-picker"><span>Model</span><select id="model-select" aria-label="Select model"></select></label>
           <label class="protein-picker"><span>Checkpoint</span><select id="checkpoint-select" aria-label="Select checkpoint"></select></label>
@@ -47,17 +53,23 @@
         <div class="comparison-grid"><article class="card compare"><p class="kicker">pLDDT error · Spearman <i class="rho">ρ</i></p><div id="lddt-bars"></div></article><article class="card compare"><p class="kicker">Directional PAE · Spearman <i class="rho">ρ</i></p><div id="pae-bars"></div></article></div>
       </section>
 
-      <section class="section-block">
-        <div class="section-copy"><p class="kicker">Residue confidence · <span id="active-checkpoint-profile">—</span> checkpoint</p><h2>OTD pLDDT and ensemble dispersion</h2><p>All confidence curves use an error convention, so predicted and observed profiles share one axis. The ensemble dispersion remains on the right-hand axis.</p></div>
-        <div class="analysis-grid"><article class="card chart-card"><div class="section-head"><h3>Residue error profile</h3><span>Residue</span></div><canvas id="profile-chart" height="280"></canvas><div class="legend"><span><i class="black"></i>100 − OTD pLDDT</span><span><i class="red"></i>Observed error</span><span><i class="gray dashed"></i>ε<sub>D</sub> (Å)</span></div></article><article class="card metric-table-card"><h3>Confidence indices</h3><div id="lddt-table"></div></article></div>
+      <section class="loss-section section-block compact-section">
+        <div class="section-copy"><p class="kicker">Training objective</p><h2>Training and validation losses</h2><p>The aggregate objective is shown across epochs with best and last checkpoints. Weighted components are reported separately below.</p></div>
+        <article class="card loss-card"><div class="section-head"><h3>Aggregate objective</h3><span>Epoch</span></div><div id="loss-chart"></div></article>
+        <div class="loss-components" id="loss-components"></div>
+      </section>
+
+      <section class="section-block" id="plddt-analysis">
+        <div class="section-copy"><p class="kicker">Residue confidence · <span class="checkpoint-badge" id="active-checkpoint-profile">—</span></p><h2>OTD pLDDT and observed error</h2><p>Both curves use the same error convention and percentage scale, making predicted confidence directly comparable with realised residue-level error.</p></div>
+        <div class="analysis-grid"><article class="card chart-card"><div class="section-head"><h3>Residue error profile</h3><span>Residue</span></div><canvas id="profile-chart" height="280"></canvas><div class="legend"><span><i class="black"></i>100 − OTD pLDDT</span><span><i class="red"></i>Observed error</span></div></article><article class="card metric-table-card"><h3>Confidence indices</h3><div id="lddt-table"></div></article></div>
         <div class="structure-grid">
-          <article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">OTD confidence</p><h3>Structure coloured by pLDDT</h3></div><button id="reset-confidence-view">Reset</button></div><div class="mini-viewer" id="confidence-viewer"></div><div class="confidence-scale"><span>Low</span><i></i><span>High</span></div></article>
-          <article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">Realised fit</p><h3>Structure coloured by observed error</h3></div><button id="reset-error-view">Reset</button></div><div class="mini-viewer" id="error-viewer"></div><div class="error-scale"><span>Low error</span><i></i><span>High error</span></div></article>
+          <div class="viewer-column"><article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">OTD confidence</p><h3>Structure coloured by pLDDT</h3></div><button id="reset-confidence-view">Reset</button></div><div class="mini-viewer" id="confidence-viewer"></div></article><div class="viewer-legend"><strong>pLDDT</strong><div class="legend-rows confidence-bands" aria-label="pLDDT colour legend"><span class="very-low">&lt; 50</span><span class="low">50–70</span><span class="confident">70–90</span><span class="very-high">90–100</span></div></div></div>
+          <div class="viewer-column"><article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">Realised fit</p><h3>Structure coloured by observed error</h3></div><button id="reset-error-view">Reset</button></div><div class="mini-viewer" id="error-viewer"></div></article><div class="viewer-legend"><strong>Observed error</strong><div class="legend-rows error-bands" aria-label="Observed error colour legend"><span class="error-0">0–25%</span><span class="error-25">25–50%</span><span class="error-50">50–75%</span><span class="error-75">75–100%</span></div></div></div>
         </div>
       </section>
 
-      <section class="section-block">
-        <div class="section-copy"><p class="kicker">Pairwise alignment error · <span id="active-checkpoint-pae">—</span> checkpoint</p><h2>PAE, matrix against matrix</h2><p>AF3 and OTD use the same directional convention: row is the alignment frame and column is the measured residue. Dark green denotes low expected alignment error, matching the AlphaFold convention.</p></div>
+      <section class="section-block" id="pae-analysis">
+        <div class="section-copy wide-copy"><p class="kicker">Pairwise alignment error · <span class="checkpoint-badge" id="active-checkpoint-pae">—</span></p><h2>PAE, matrix against matrix</h2><p>AF3 and OTD use the same directional convention: row is the alignment frame and column is the measured residue. Dark green denotes low expected alignment error, matching the AlphaFold convention.</p></div>
         <div class="matrix-grid">
           <article class="card matrix-card"><div class="section-head"><h3>AF3 PAE</h3><span id="af3-matrix-max">—</span></div><canvas id="af3-pae-matrix" width="620" height="620"></canvas><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
           <article class="card matrix-card"><div class="section-head"><h3>OTD PAE</h3><span id="otd-matrix-max">—</span></div><canvas id="otd-pae-matrix" width="620" height="620"></canvas><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
@@ -65,12 +77,48 @@
         </div>
       </section>
 
-      <section class="section-block"><div class="section-copy"><p class="kicker">Internal consistency</p><h2>Does the ensemble disagree where it is wrong?</h2><p>Internal consistency compares ensemble disagreement with realised fitting error, independently at residue and pair level.</p></div><div class="consistency-grid" id="consistency-cards"></div><div class="consistency-visual-grid"><article class="card chart-card consistency-profile-card"><div class="section-head"><h3>Residue profile</h3><span>Residue →</span></div><canvas id="consistency-profile-chart" height="260"></canvas><div class="legend"><i class="black"></i>Realised error ε<sub>F</sub> <i class="gray"></i>Ensemble disagreement ε<sub>D</sub></div></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise realised error ε<sub>F</sub></h3><span id="pair-fit-max">—</span></div><canvas id="pair-fit-matrix" width="620" height="620"></canvas></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise disagreement ε<sub>D</sub></h3><span id="pair-dispersion-max">—</span></div><canvas id="pair-dispersion-matrix" width="620" height="620"></canvas></article></div></section>
+      <section class="section-block"><div class="section-copy wide-copy"><p class="kicker">Internal consistency</p><h2>Does the ensemble disagree where it is wrong?</h2><p>Internal consistency compares ensemble disagreement with realised fitting error, independently at residue and pair level.</p></div><div class="consistency-grid" id="consistency-cards"></div><div class="consistency-visual-grid"><article class="card chart-card consistency-profile-card"><div class="section-head"><h3>Residue profile</h3><span>Residue</span></div><canvas id="consistency-profile-chart" height="260"></canvas><div class="legend consistency-legend"><span><i class="black"></i>Realised error <span class="epsilon">ε<sub>F</sub></span></span><span><i class="gray"></i>Ensemble disagreement <span class="epsilon">ε<sub>D</sub></span></span></div></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise realised error ε<sub>F</sub></h3><span id="pair-fit-max">—</span></div><canvas id="pair-fit-matrix" width="620" height="620"></canvas></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise disagreement ε<sub>D</sub></h3><span id="pair-dispersion-max">—</span></div><canvas id="pair-dispersion-matrix" width="620" height="620"></canvas></article></div></section>
 
       <section class="section-block global-section" id="global-results">
-        <div class="section-copy"><p class="kicker">Global statistics</p><h2>Results across the held-out set</h2><p>Macro averages every protein equally, pooled combines all observations, and between proteins measures whether mean difficulty is ranked correctly.</p></div>
+        <div class="section-copy wide-copy"><p class="kicker">Global statistics</p><h2>Results across the held-out set</h2><p>Macro averages every protein equally, pooled combines all observations, and between proteins measures whether mean difficulty is ranked correctly.</p></div>
         <article class="card global-card"><div class="table-heading"><h3>Aggregate correlations</h3><span>Spearman <i class="rho">ρ</i></span></div><div class="table-scroll"><table id="global-table"></table></div></article>
         <article class="card global-card"><div class="table-heading"><h3>Per-protein scores</h3><span>Select a protein to inspect it</span></div><div class="table-scroll protein-table-scroll"><table id="protein-table"></table></div></article>
+      </section>
+      <section class="section-block compact-section model-section" id="model">
+        <div class="section-copy wide-copy"><p class="kicker">Model architecture</p><h2>From an AF3 prediction to a calibrated structural ensemble</h2><p>The model does not replace AlphaFold 3. It learns a conditional distribution of backbone corrections around the AF3 prediction, preserving protein geometry while exposing uncertainty that a single structure cannot show.</p></div>
+        <article class="card network-card">
+          <div class="table-heading"><div><p class="kicker">pairmlp_ax2_msg_corr1</p><h3>Computational architecture</h3></div><span>Arrows denote learned dependencies</span></div>
+          <svg class="network-diagram" viewBox="0 0 1120 510" role="img" aria-labelledby="network-title network-desc">
+            <title id="network-title">OTD pair MLP architecture</title><desc id="network-desc">AF3 residue and pair representations feed a pair encoder and residue context. Transported masks condition a four-layer decoder with pair message passing and a correlation branch before local-frame backbone residual output.</desc>
+            <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
+            <g class="network-links">
+              <path d="M120 135 C175 135 180 100 225 100"/><path d="M120 135 C175 135 180 235 225 235"/>
+              <path d="M120 300 C175 300 180 235 225 235"/><path d="M120 300 C175 300 180 365 225 365"/>
+              <path d="M345 100 C400 100 405 185 455 185"/><path d="M345 235 C400 235 405 185 455 185"/>
+              <path d="M345 365 C400 365 405 305 455 305"/><path class="stochastic" d="M575 305 C620 305 625 220 675 220"/>
+              <path d="M575 185 C625 185 625 220 675 220"/><path d="M785 220 C825 220 825 220 865 220"/>
+              <path class="loop" d="M720 265 C720 335 850 335 850 250"/><path class="loop" d="M750 265 C750 385 895 385 895 250"/>
+              <path d="M975 220 C1010 220 1015 220 1050 220"/><path d="M920 265 C920 325 1010 325 1050 255"/>
+            </g>
+            <g class="network-stage"><text x="35" y="38">AF3 conditioning</text><text x="215" y="38">Feature encoders</text><text x="445" y="38">Stochastic transport</text><text x="670" y="38">Residual decoder ×4</text><text x="860" y="38">Pair correlation</text><text x="1015" y="38">Output</text></g>
+            <g class="network-block input"><rect x="25" y="90" width="95" height="90" rx="18"/><text x="72" y="123">Residue</text><text x="72" y="142">features</text><circle cx="48" cy="160" r="5"/><circle cx="72" cy="160" r="5"/><circle cx="96" cy="160" r="5"/></g>
+            <g class="network-block input"><rect x="25" y="255" width="95" height="90" rx="18"/><text x="72" y="288">Pair</text><text x="72" y="307">embedding</text><circle cx="48" cy="325" r="5"/><circle cx="72" cy="325" r="5"/><circle cx="96" cy="325" r="5"/></g>
+            <g class="network-block"><rect x="225" y="65" width="120" height="70" rx="18"/><text x="285" y="93">Residue MLP</text><text class="detail" x="285" y="113">hidden 1024</text></g>
+            <g class="network-block"><rect x="225" y="190" width="120" height="90" rx="18"/><text x="285" y="219">Pair MLP ×3</text><text class="detail" x="285" y="240">32 channels</text><text class="detail" x="285" y="258">pointwise GELU</text></g>
+            <g class="network-block"><rect x="225" y="325" width="120" height="80" rx="18"/><text x="285" y="354">Attention pool</text><text class="detail" x="285" y="375">row + column</text><text class="detail" x="285" y="391">2 heads</text></g>
+            <g class="network-block"><rect x="455" y="145" width="120" height="80" rx="18"/><text x="515" y="174">Fused context</text><text class="detail" x="515" y="195">residue + pair</text><circle cx="485" cy="210" r="4"/><circle cx="515" cy="210" r="4"/><circle cx="545" cy="210" r="4"/></g>
+            <g class="network-block stochastic"><rect x="455" y="265" width="120" height="80" rx="18"/><text x="515" y="294">Mask flow</text><text class="detail" x="515" y="315">256 × 2</text><text class="detail" x="515" y="331">latent 64</text></g>
+            <g class="network-block decoder"><rect x="675" y="175" width="110" height="90" rx="18"/><text x="730" y="204">Dense + GELU</text><text class="detail" x="730" y="226">1024 neurons</text><text class="detail" x="730" y="245">transported mask</text><circle cx="700" cy="257" r="4"/><circle cx="720" cy="257" r="4"/><circle cx="740" cy="257" r="4"/><circle cx="760" cy="257" r="4"/></g>
+            <g class="network-block"><rect x="865" y="175" width="110" height="90" rx="18"/><text x="920" y="204">Pair message</text><text class="detail" x="920" y="226">down → mix → up</text><text class="detail" x="920" y="245">corr. dim 64</text></g>
+            <g class="network-block output"><rect x="1050" y="175" width="55" height="90" rx="18"/><text x="1077" y="204">N</text><text x="1077" y="222">Cα</text><text x="1077" y="240">C</text><text x="1077" y="258">O</text></g>
+            <text class="network-note" x="685" y="410">Each decoder layer receives a transported mask and pairwise message.</text><text class="network-note" x="685" y="432">The final 4-atom residual is rotated into the local AF3 backbone frame.</text>
+          </svg>
+        </article>
+        <div class="model-math-grid">
+          <article class="card model-math"><p class="kicker">Conditional ensemble</p><div>\[X^{(s)} = X_{\mathrm{AF3}} + R(X_{\mathrm{AF3}})\,\Delta_\theta\!\left(h,\widetilde m^{(s)}\right),\qquad s=1,\ldots,S\]</div><p>The local rotation frame \(R\) makes decoded corrections transform with the protein, while \(\widetilde m^{(s)}\) indexes a transported stochastic mask.</p></article>
+          <article class="card model-math"><p class="kicker">Transported dropout</p><div>\[\frac{d z_t}{dt}=v_\theta(z_t,h),\qquad \widetilde m=\sigma(z_1),\qquad \mathcal K=\int_0^1\!\lVert v_\theta(z_t,h)\rVert_2^2\,dt\]</div><p>The kinetic action regularises the transport: dependencies can be learned without allowing an unnecessarily violent deformation of the base mask distribution.</p></article>
+          <article class="card model-math objective"><p class="kicker">Proper scoring objective</p><div>\[\operatorname{ES}(\{Y_s\},y)=\frac1S\sum_s d(Y_s,y)-\frac{1}{2S^2}\sum_{s,t}d(Y_s,Y_t)\]</div><div>\[\mathcal L=\operatorname{ES}_{\mathrm{lDDT}}+\lambda_{\mathrm{PAE}}\operatorname{ES}_{\mathrm{PAE}}+\lambda_{\mathrm{geom}}\mathcal L_{\mathrm{geom}}+\lambda_K\mathcal K\]</div><p>The first term rewards accuracy; the pairwise term rewards honest dispersion. The distance \(d\) is evaluated on structure-aware observables such as soft-lDDT and directional PAE.</p></article>
+        </div>
       </section>
       <footer>OTD · STRUCTURE AND UNCERTAINTY EXPLORER</footer>
     </main>

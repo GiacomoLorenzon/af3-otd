@@ -37,7 +37,14 @@ async function rebuildModel(id) {
   const summarySuffix = checkpoint === 'best' ? '' : `_${checkpoint}`;
   const summaryPath = join(projectRoot, 'runs', modelId, `evaluation_summary${summarySuffix}.csv`);
   const summary = await exists(summaryPath) ? csvRows(await readFile(summaryPath, 'utf8')) : [];
-  await writeFile(join(modelRoot, 'index.json'), JSON.stringify({ schema_version: 1, proteins, summary }));
+  const indexPath = join(modelRoot, 'index.json');
+  const existing = await exists(indexPath) ? JSON.parse(await readFile(indexPath, 'utf8')) : {};
+  await writeFile(indexPath, JSON.stringify({
+    schema_version: 1,
+    proteins,
+    summary,
+    ...(existing.training_losses ? { training_losses: existing.training_losses } : {}),
+  }));
   return { modelId, checkpoint, base: `/data/models/${id}` };
 }
 

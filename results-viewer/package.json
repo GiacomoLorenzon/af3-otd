@@ -10,6 +10,8 @@
     "dev": "vite --host 0.0.0.0",
     "prebuild": "npm run sync",
     "build": "vite build",
+    "build:demo": "vite build --mode demo",
+    "demo:refresh": "../.venv313/bin/python scripts/build_demo_data.py",
     "preview": "vite preview --host 0.0.0.0",
     "ingest": "../.venv313/bin/python scripts/export_run.py"
   },

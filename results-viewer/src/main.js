@@ -55,8 +55,13 @@ function residueThemeProvider(name, label, values, colorFor) {
   };
 }
 
+function assetUrl(path) {
+  if (!path?.startsWith('/')) return path;
+  return `${import.meta.env.BASE_URL}${path.slice(1)}`;
+}
+
 async function json(path) {
-  const response = await fetch(path);
+  const response = await fetch(assetUrl(path));
   if (!response.ok) throw new Error(`Unable to load ${path}`);
   return response.json();
 }
@@ -124,7 +129,11 @@ function comparison(target, otd, af3) {
 function bestPair(left, right, mode = 'higher', target = 0) {
   const a = Number(left); const b = Number(right);
   if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return ['', ''];
-  const leftWins = mode === 'higher' ? a > b : Math.abs(a - target) < Math.abs(b - target);
+  const leftWins = mode === 'higher'
+    ? a > b
+    : mode === 'lower'
+      ? a < b
+      : Math.abs(a - target) < Math.abs(b - target);
   return leftWins ? ['best', ''] : ['', 'best'];
 }
 
@@ -136,7 +145,7 @@ function metricTable(target, prefix) {
   const definitions = [
     ['Spearman <span class="rho">ρ</span>', m[`af3_${prefix}`], m[`otd_${prefix}`], 'higher'],
     ['Pearson r', m[`af3_${prefix}_pearson`], m[`otd_${prefix}_pearson`], 'higher'],
-    ['Mean predicted error', m[`af3_${prefix}_prediction_mean`], m[`otd_${prefix}_prediction_mean`], 'closest'],
+    ['Mean predicted error', m[`af3_${prefix}_prediction_mean`], m[`otd_${prefix}_prediction_mean`], 'lower'],
   ];
   const rows = definitions.map(([label, af3, otd, mode]) => {
     const [af3Class, otdClass] = bestPair(af3, otd, mode, targetMean);
@@ -148,193 +157,54 @@ function metricTable(target, prefix) {
 function drawProfile() {
   const canvas = $('#profile-chart');
   const ratio = Math.min(devicePixelRatio, 2);
-  const width = canvas.clientWidth || 720;
-  const height = 180;
-
-  canvas.width = width * ratio;
-  canvas.height = height * ratio;
-
+  const width = canvas.clientWidth || 720; const height = 190;
+  canvas.width = width * ratio; canvas.height = height * ratio;
   const context = canvas.getContext('2d');
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
-
   const profiles = state.protein.profiles;
-  const plddt = profiles.otd_plddt;
-
   const predictedError =
     profiles.otd_lddt_error?.map((value) => 100 * Number(value))
-    || plddt?.map((value) => 100 - Number(value));
-
-  const observedError =
-    profiles.observed_lddt_error?.map((value) => 100 * Number(value));
-
-  const dispersion = profiles.residue_dispersion;
-
+    || profiles.otd_plddt?.map((value) => 100 - Number(value));
+  const observedError = profiles.observed_lddt_error?.map((value) => 100 * Number(value));
   context.clearRect(0, 0, width, height);
-
-  if (!predictedError || !observedError || !dispersion) {
-    context.fillStyle = '#74746e';
-    context.font = '14px "CMU Sans Serif"';
-    context.textAlign = 'center';
-    context.fillText(
-      'Profile not available in this legacy export',
-      width / 2,
-      height / 2
-    );
+  if (!predictedError || !observedError) {
+    context.fillStyle = '#74746e'; context.font = '14px "CMU Sans Serif"'; context.textAlign = 'center';
+    context.fillText('Profile not available in this legacy export', width / 2, height / 2);
     return;
   }
-
-  const spreadMax = Math.max(
-    0.1,
-    ...dispersion.filter(Number.isFinite)
-  );
-
-  const margin = {
-    top: 25,
-    right: 42,
-    bottom: 26,
-    left: 42
-  };
-
+  const margin = { top: 25, right: 18, bottom: 38, left: 46 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
-
-  const colors = {
-    predicted: '#111111',
-    observed: '#c5543d',
-    dispersion: '#9b9b94',
-    muted: '#777770',
-    grid: '#deded7'
-  };
-
-  // Draw mathematical epsilon with a proper subscript.
-  const drawEpsilon = (subscript, x, y, color = colors.muted) => {
-    context.save();
-    context.fillStyle = color;
-    context.textAlign = 'left';
-    context.textBaseline = 'alphabetic';
-
-    context.font = 'italic 12px "CMU Serif"';
-    context.fillText('ε', x, y);
-    const epsilonWidth = context.measureText('ε').width;
-
-    context.font = '8px "CMU Sans Serif"';
-    context.fillText(subscript, x + epsilonWidth, y + 3);
-    const subscriptWidth = context.measureText(subscript).width;
-
-    context.restore();
-
-    return epsilonWidth + subscriptWidth;
-  };
-
-  // Draw an epsilon label with its measurement unit.
-  const drawEpsilonLabel = (subscript, suffix, x, y, align = 'left') => {
-    context.save();
-
-    context.font = '10px "CMU Sans Serif"';
-    const suffixWidth = context.measureText(suffix).width;
-
-    context.font = 'italic 12px "CMU Serif"';
-    const epsilonWidth = context.measureText('ε').width;
-
-    context.font = '8px "CMU Sans Serif"';
-    const subscriptWidth = context.measureText(subscript).width;
-
-    const totalWidth = epsilonWidth + subscriptWidth + suffixWidth;
-    const startX = align === 'right' ? x - totalWidth : x;
-
-    const symbolWidth = drawEpsilon(subscript, startX, y);
-
-    context.fillStyle = colors.muted;
-    context.font = '10px "CMU Sans Serif"';
-    context.textAlign = 'left';
-    context.textBaseline = 'alphabetic';
-    context.fillText(suffix, startX + symbolWidth, y);
-
-    context.restore();
-  };
-
-  // Draw grid lines and Y-axis tick labels.
+  const colors = { predicted: '#111111', observed: '#c5543d', muted: '#777770', grid: '#deded7' };
   context.font = '10px "CMU Sans Serif"';
-  context.fillStyle = colors.muted;
-  context.strokeStyle = colors.grid;
-  context.lineWidth = 0.7;
-
+  context.fillStyle = colors.muted; context.strokeStyle = colors.grid; context.lineWidth = 0.7;
   [0, 25, 50, 75, 100].forEach((tick) => {
     const y = margin.top + (1 - tick / 100) * plotHeight;
-
-    context.beginPath();
-    context.moveTo(margin.left, y);
-    context.lineTo(width - margin.right, y);
-    context.stroke();
-
-    context.textAlign = 'right';
-    context.fillText(String(tick), margin.left - 8, y + 3);
-
-    context.textAlign = 'left';
-    context.fillText(
-      fmt(spreadMax * tick / 100, 1),
-      width - margin.right + 8,
-      y + 3
-    );
+    context.beginPath(); context.moveTo(margin.left, y); context.lineTo(width - margin.right, y); context.stroke();
+    context.textAlign = 'right'; context.fillText(String(tick), margin.left - 8, y + 3);
   });
-
-  // Draw a profile curve.
-  const line = (values, max, color, lineWidth, dash = []) => {
-    context.save();
-    context.beginPath();
-
-    let started = false;
-
+  const line = (values, color, lineWidth) => {
+    context.beginPath(); let started = false;
     values.forEach((value, index) => {
       const numericValue = Number(value);
-
-      if (!Number.isFinite(numericValue)) {
-        started = false;
-        return;
-      }
-
-      const x =
-        margin.left +
-        (index / Math.max(values.length - 1, 1)) * plotWidth;
-
-      const y =
-        margin.top +
-        (1 - Math.min(Math.max(numericValue / max, 0), 1)) * plotHeight;
-
-      if (started) {
-        context.lineTo(x, y);
-      } else {
-        context.moveTo(x, y);
-        started = true;
-      }
+      if (!Number.isFinite(numericValue)) { started = false; return; }
+      const x = margin.left + index / Math.max(values.length - 1, 1) * plotWidth;
+      const y = margin.top + (1 - Math.min(Math.max(numericValue / 100, 0), 1)) * plotHeight;
+      if (started) context.lineTo(x, y); else { context.moveTo(x, y); started = true; }
     });
-
-    context.strokeStyle = color;
-    context.lineWidth = lineWidth;
-    context.setLineDash(dash);
-    context.stroke();
-    context.restore();
+    context.strokeStyle = color; context.lineWidth = lineWidth; context.stroke();
   };
-
-  line(dispersion, spreadMax, colors.dispersion, 1, [4, 3]);
-  line(observedError, 100, colors.observed, 1.45);
-  line(predictedError, 100, colors.predicted, 1.8);
-
-  // Y-axis labels positioned close to the top edge.
-  const axisLabelY = 12;
-
-  drawEpsilonLabel('F', ' (%)', 2, axisLabelY, 'left');
-  drawEpsilonLabel('D', ' (Å)', width - 2, axisLabelY, 'right');
-
-  // Draw the residue index range.
-  context.fillStyle = colors.muted;
-  context.font = '10px "CMU Sans Serif"';
-  context.textAlign = 'center';
-  context.fillText(
-    `1–${predictedError.length}`,
-    width / 2,
-    height - 5
-  );
+  line(observedError, colors.observed, 1.45); line(predictedError, colors.predicted, 1.8);
+  context.fillStyle = colors.muted; context.font = '10px "CMU Sans Serif"'; context.textAlign = 'left';
+  context.fillText('Error (%)', 2, 12);
+  const last = predictedError.length;
+  const ticks = [...new Set([1, Math.round(last * .25), Math.round(last * .5), Math.round(last * .75), last])];
+  ticks.forEach((tick) => {
+    const x = margin.left + (tick - 1) / Math.max(last - 1, 1) * plotWidth;
+    context.strokeStyle = colors.grid; context.beginPath(); context.moveTo(x, height - margin.bottom); context.lineTo(x, height - margin.bottom + 4); context.stroke();
+    context.textAlign = tick === 1 ? 'left' : tick === last ? 'right' : 'center'; context.fillText(String(tick), x, height - 15);
+  });
+  context.textAlign = 'center'; context.fillText('Residue index', margin.left + plotWidth / 2, height - 2);
 }
 
 function drawMatrix(selector, matrix, labelSelector) {
@@ -381,7 +251,7 @@ function drawConsistencyProfile() {
     context.fillText('Available after re-evaluating this checkpoint', width / 2, height / 2);
     return;
   }
-  const margin = { top: 14, right: 18, bottom: 25, left: 43 };
+  const margin = { top: 25, right: 18, bottom: 38, left: 50 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
   const max = Math.max(...dispersion, ...fit, 0.1);
@@ -401,8 +271,14 @@ function drawConsistencyProfile() {
     context.strokeStyle = color; context.lineWidth = lineWidth; context.stroke();
   };
   line(fit, '#111', 1.7); line(dispersion, '#9b9b94', 1.35);
-  context.fillStyle = '#777770'; context.textAlign = 'left'; context.fillText('soft-lDDT error', 3, 10);
-  context.textAlign = 'center'; context.fillText(`1                                    ${fit.length}`, width / 2, height - 4);
+  context.fillStyle = '#777770'; context.textAlign = 'left'; context.fillText('Error / dispersion', 2, 12);
+  const ticks = [...new Set([1, Math.round(fit.length * .25), Math.round(fit.length * .5), Math.round(fit.length * .75), fit.length])];
+  ticks.forEach((tick) => {
+    const x = margin.left + (tick - 1) / Math.max(fit.length - 1, 1) * plotWidth;
+    context.strokeStyle = '#deded7'; context.beginPath(); context.moveTo(x, height - margin.bottom); context.lineTo(x, height - margin.bottom + 4); context.stroke();
+    context.textAlign = tick === 1 ? 'left' : tick === fit.length ? 'right' : 'center'; context.fillText(String(tick), x, height - 15);
+  });
+  context.textAlign = 'center'; context.fillText('Residue index', margin.left + plotWidth / 2, height - 2);
 }
 
 function drawConsistencyMatrix(selector, matrix, labelSelector, sharedMax) {
@@ -520,12 +396,15 @@ async function selectProtein(id) {
   drawConsistencyMatrix('#pair-dispersion-matrix', pairDispersion, '#pair-dispersion-max', pairMax);
   $('#active-checkpoint-profile').textContent = state.checkpointId;
   $('#active-checkpoint-pae').textContent = state.checkpointId;
+  document.querySelectorAll('.checkpoint-badge').forEach((badge) => {
+    badge.classList.toggle('is-last', state.checkpointId === 'last');
+  });
   await Promise.all(Object.values(state.viewers).map((viewer) => viewer.plugin.clear()));
   const cacheKey = Date.now();
   await Promise.all([
-    state.viewers.mean.loadStructureFromUrl(`${state.protein.files.mean}?t=${cacheKey}`, 'pdb', false),
-    state.viewers.confidence.loadStructureFromUrl(`${state.protein.files.otd_plddt || state.protein.files.mean}?t=${cacheKey}`, 'pdb', false),
-    state.viewers.error.loadStructureFromUrl(`${state.protein.files.observed_error || state.protein.files.mean}?t=${cacheKey}`, 'pdb', false),
+    state.viewers.mean.loadStructureFromUrl(assetUrl(`${state.protein.files.mean}?t=${cacheKey}`), 'pdb', false),
+    state.viewers.confidence.loadStructureFromUrl(assetUrl(`${state.protein.files.otd_plddt || state.protein.files.mean}?t=${cacheKey}`), 'pdb', false),
+    state.viewers.error.loadStructureFromUrl(assetUrl(`${state.protein.files.observed_error || state.protein.files.mean}?t=${cacheKey}`), 'pdb', false),
   ]);
   await Promise.all([
     applyResidueTheme(state.viewers.confidence, residueThemeProvider(

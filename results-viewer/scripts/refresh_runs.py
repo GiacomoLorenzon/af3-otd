@@ -6,6 +6,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import shutil
+import json
 from pathlib import Path
 
 
@@ -35,6 +36,12 @@ def needs_export(run_dir: Path) -> bool:
     index = MODELS_ROOT / run_dir.name / "index.json"
     if not index.is_file():
         return True
+    if (run_dir / "train_log.csv").is_file():
+        try:
+            if not json.loads(index.read_text()).get("training_losses"):
+                return True
+        except (OSError, json.JSONDecodeError):
+            return True
     exported_at = index.stat().st_mtime_ns
     artifact_files = tuple(
         path
@@ -47,9 +54,11 @@ def needs_export(run_dir: Path) -> bool:
         run_dir / "manifest.csv",
         run_dir / "evaluation_per_protein.csv",
         run_dir / "evaluation_summary.csv",
+        run_dir / "train_log.csv",
+        run_dir / "training_config.json",
         *artifact_files,
     )
-    return any(path.stat().st_mtime_ns > exported_at for path in sources)
+    return any(path.is_file() and path.stat().st_mtime_ns > exported_at for path in sources)
 
 
 def dataset_run_name(name: str) -> str:

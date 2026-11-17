@@ -1,5 +1,7 @@
 .venv*/
 data/
+!results-viewer/public-demo/data/
+!results-viewer/public-demo/data/**
 runs/
 external/alphafold3/
 __pycache__/
