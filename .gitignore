@@ -11,5 +11,7 @@ logs/
 .tools/
 .codex
 .pytest_cache/
+.ipynb_checkpoints/
+*.nbconvert.ipynb
 .aws/
 .agents/
