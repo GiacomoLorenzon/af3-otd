@@ -1,4 +1,4 @@
-"""Export four inspected structures plus full validation statistics for Pages."""
+"""Export selected structures plus full validation statistics for Pages."""
 import json
 import shutil
 import tempfile
@@ -9,7 +9,7 @@ PUBLIC = ROOT / "public"
 DEMO = ROOT / "public-demo"
 MODEL = "direct_af3_signed_relative20_large_n2046_k24_e40_lr1e4_s0_confidence020"
 CHECKPOINT = "validation_epoch030_k128"
-IDS = ("7hto", "7ibr", "7zpe", "8rs7")
+IDS = ("7hto", "7ibr", "7zpe", "8rs7", "9i37", "9oqk", "9qnp", "9q1m", "9vp3", "9s02")
 
 
 def write(path, data):

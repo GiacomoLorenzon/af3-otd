@@ -6,7 +6,10 @@ Local Mol*-based dashboard for model-agnostic OTD evaluation artifacts.
 
 The Pages build includes Confidence 0.20 at validation epoch 30. Its distribution
 plots cover 128 validation proteins. The 3D viewer includes 7HTO, 7IBR, 7ZPE and
-8RS7 with precomputed consistency statistics. This is a validation snapshot.
+8RS7 plus six examples selected for higher Spearman correlations than AF3
+on both pLDDT and pAE (9I37, 9OQK, 9QNP, 9Q1M, 9VP3 and 9S02).
+This criterion holds for 22 of the 128 validation proteins. The ten examples
+have precomputed consistency statistics. This is a validation snapshot.
 It contains no model weights and does not run inference.
 
 AlphaFold 3 outputs and adaptations are subject to the
