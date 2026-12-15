@@ -9,14 +9,31 @@ import numpy as np
 from scipy.stats import spearmanr
 
 from af3_otd.geometry.confidence import (
-    backbone_lddt_threshold_profile,
+    backbone_lddt_error_profile,
     backbone_pae_matrix,
-    lddt_proxy_profile,
+    ca_lddt_error_profile,
+    lddt_error_profile,
 )
 from af3_otd.geometry.evaluation import (
     pae_ca_frame_error,
     pae_ca_frame_sample_errors,
 )
+
+
+def resolve_run_dir(runs_dir="runs", run_name=None):
+    """Resolve an explicit run, or the latest validation checkpoint, not a log."""
+    root = Path(runs_dir)
+    required = ("training_config.json", "manifest.csv", "best_validation_params.msgpack")
+    candidates = [p for p in root.iterdir() if p.is_dir() and all((p/name).is_file() for name in required)]
+    if run_name is not None:
+        selected = root / run_name
+        if selected not in candidates:
+            available = ', '.join(p.name for p in sorted(candidates))
+            raise FileNotFoundError(f"Not an evaluable run: {selected}. Use a runs/ directory, not a logs/ filename. Available: {available}")
+        return selected
+    if not candidates:
+        raise FileNotFoundError(f"No validation checkpoints in {root}")
+    return max(candidates,key=lambda p:(p/'best_validation_params.msgpack').stat().st_mtime_ns)
 
 
 def prepare_test_samples(
@@ -25,24 +42,30 @@ def prepare_test_samples(
     num_samples=128,
     expected_proteins=50,
     generate_missing=True,
-    checkpoint="best",
+    checkpoint="last",
+    split="test",
 ):
-    """Require all test proteins, keeping best and last ensembles separate."""
+    """Require ensembles for one explicit split and saved checkpoint."""
     sample_directories = {
         "best": "samples",
         "best_pae_macro": "samples_pae_macro",
         "last": "samples_last",
+        "best_validation": "samples_best_validation",
     }
     if checkpoint not in sample_directories:
-        raise ValueError("checkpoint must be 'best', 'best_pae_macro' or 'last'")
+        raise ValueError("Unsupported checkpoint")
+    if split not in ("validation", "test"):
+        raise ValueError("split must be validation or test")
     sample_subdir = sample_directories[checkpoint]
+    if split != "test":
+        sample_subdir = f"{split}_{sample_subdir}"
     run_dir = Path(run_dir)
     with (run_dir / "manifest.csv").open() as handle:
         rows = list(csv.DictReader(handle))
-    expected = [row["protein_id"] for row in rows if row["split"] == "test"]
+    expected = [row["protein_id"] for row in rows if row["split"] == split]
     if len(expected) != expected_proteins or len(set(expected)) != len(expected):
         raise ValueError(
-            f"Expected {expected_proteins} unique test proteins, got {len(expected)}"
+            f"Expected {expected_proteins} unique {split} proteins, got {len(expected)}"
         )
     checkpoint_path = run_dir / f"{checkpoint}_params.msgpack"
     if not checkpoint_path.is_file():
@@ -66,14 +89,14 @@ def prepare_test_samples(
             raise FileNotFoundError("Test ensembles are missing or incomplete")
         from af3_otd.training.run import generate_test_samples
 
-        generate_test_samples(run_dir, num_samples, checkpoint)
+        generate_test_samples(run_dir, num_samples, checkpoint, split=split)
         paths, complete = inspect()
     if not complete:
         raise RuntimeError(
             "Sampling did not produce the full test set; inspect loader errors."
         )
     print(
-        f"TEST: {len(paths)} proteins, K={num_samples}, checkpoint={checkpoint_path.name}"
+        f"{split.upper()}: {len(paths)} proteins, K={num_samples}, checkpoint={checkpoint_path.name}"
     )
     return paths
 
@@ -162,7 +185,7 @@ def coverage_curves(sample_paths, *, num_samples=128, seed=0):
     }
 
 
-def _observable_curve(sample_values, target_values, mask, levels):
+def _observable_curve(sample_values, target_values, mask, levels, rng=None):
     """Quantile coverage and PIT for one protein and one scalar observable."""
     sample_values = np.asarray(sample_values, dtype=np.float64)
     target_values = np.asarray(target_values, dtype=np.float64)
@@ -173,11 +196,8 @@ def _observable_curve(sample_values, target_values, mask, levels):
     flat_targets = target_values[valid]
     quantiles = np.nanquantile(flat_samples, levels, axis=0, method="higher")
     covered = flat_targets[None] <= quantiles
-    less = ((flat_samples < flat_targets[None]) & np.isfinite(flat_samples)).sum(axis=0)
-    equal = ((flat_samples == flat_targets[None]) & np.isfinite(flat_samples)).sum(
-        axis=0
-    )
-    pit = (less + 0.5 * equal) / np.isfinite(flat_samples).sum(axis=0)
+    from af3_otd.io.protocol_evaluation import _randomized_rank_pit
+    pit = _randomized_rank_pit(flat_samples, flat_targets, np.random.default_rng(0) if rng is None else rng)
     return covered, pit
 
 
@@ -215,16 +235,12 @@ def hard_lddt_error_profile(coordinates, reference, cutoff=15.0):
 def observable_calibration(
     sample_paths, *, num_samples=128, seed=0, plddt_proxy_temperature=0.1
 ):
-    """Calibrate the actual soft-lDDT proxy and directional PAE observables.
-
-    Both ensemble members and experimental target are transformed with the
-    identical observable.  The lDDT result is explicitly a fixed-contact,
-    soft-lDDT proxy; it must not be reported as native AF3 pLDDT calibration.
-    """
+    """Calibrate hard four-threshold lDDT error and directional PAE."""
     levels = np.arange(0.05, 1.00, 0.05)
+    pit_rng = np.random.default_rng(seed)
     collected = {
         name: {"coverage": [], "pit": [], "counts": np.zeros_like(levels), "units": 0}
-        for name in ("soft_lddt_error", "hard_lddt_error", "directional_pae")
+        for name in ("lddt_error", "directional_pae")
     }
     diagnostics = []
     for path in sample_paths:
@@ -239,52 +255,29 @@ def observable_calibration(
                 np.asarray(archive["backbone_atom_mask"], dtype=bool),
             ) if "backbone_samples" in archive else None
 
-        if backbone is None:
-            lddt_samples, lddt_support = lddt_proxy_profile(
-                samples, reference, temperature=plddt_proxy_temperature,
-            )
-            lddt_target, target_support = lddt_proxy_profile(
-                target, reference, temperature=plddt_proxy_temperature,
-            )
-            lddt_mask = lddt_support[0] & target_support
-        else:
-            sample_profile, sample_active = backbone_lddt_threshold_profile(
-                backbone[0], backbone[1], atom_mask=backbone[3],
-                temperature=plddt_proxy_temperature,
-            )
-            target_profile, target_active = backbone_lddt_threshold_profile(
-                backbone[2], backbone[1], atom_mask=backbone[3],
-                temperature=plddt_proxy_temperature,
-            )
-            lddt_samples = sample_profile.mean(axis=-1)
-            lddt_target = target_profile.mean(axis=-1)
-            lddt_mask = sample_active[0] & target_active
+        ca_mask = None if backbone is None else backbone[3][:, 1]
+        lddt_samples, sample_active = ca_lddt_error_profile(reference, samples, mask=ca_mask)
+        lddt_target, target_active = ca_lddt_error_profile(reference, target, mask=ca_mask)
+        lddt_mask = sample_active.all(axis=0) & target_active
         lddt_covered, lddt_pit = _observable_curve(
-            lddt_samples, lddt_target, lddt_mask, levels
-        )
-        hard_samples, hard_support = hard_lddt_error_profile(samples, reference)
-        hard_target, _ = hard_lddt_error_profile(target, reference)
-        hard_covered, hard_pit = _observable_curve(
-            hard_samples,
-            hard_target,
-            hard_support,
-            levels,
+            lddt_samples, lddt_target, lddt_mask, levels, rng=pit_rng
         )
 
         if backbone is None:
             pae_samples = pae_ca_frame_sample_errors(samples, reference)
             pae_target = pae_ca_frame_error(reference, target)
+            pair_mask = ~np.eye(len(target), dtype=bool)
         else:
-            pae_samples = backbone_pae_matrix(backbone[0], backbone[1], atom_mask=backbone[3])[0]
-            pae_target = backbone_pae_matrix(backbone[2], backbone[1], atom_mask=backbone[3])[0]
-        pair_mask = ~np.eye(len(target), dtype=bool)
+            pae_samples, pair_mask = backbone_pae_matrix(backbone[0], backbone[1], atom_mask=backbone[3])
+            pae_target, target_pair_mask = backbone_pae_matrix(backbone[2], backbone[1], atom_mask=backbone[3])
+            pair_mask = pair_mask & target_pair_mask
         pae_covered, pae_pit = _observable_curve(
-            pae_samples, pae_target, pair_mask, levels
+            pae_samples, pae_target, pair_mask, levels, rng=pit_rng
         )
         diagnostics.append(
             {
                 "protein_id": Path(path).stem.split("_", 1)[-1],
-                "soft_lddt": _observable_moments(
+                "lddt": _observable_moments(
                     lddt_samples,
                     lddt_target,
                     lddt_mask,
@@ -297,8 +290,7 @@ def observable_calibration(
             }
         )
         for name, covered, pit in (
-            ("soft_lddt_error", lddt_covered, lddt_pit),
-            ("hard_lddt_error", hard_covered, hard_pit),
+            ("lddt_error", lddt_covered, lddt_pit),
             ("directional_pae", pae_covered, pae_pit),
         ):
             if covered.shape[1] == 0:
@@ -411,7 +403,7 @@ def observable_diagnostics(
     ``error_D`` is the mean absolute difference between two ensemble members;
     ``error_F`` is the mean absolute difference between a member and the
     experimental observation. Their rank correlation is computed separately
-    for fixed-contact soft-lDDT and exact N-CA-C-frame PAE when backbone
+    for AF3 CA lDDT and exact N-CA-C-frame PAE when backbone
     samples are available. Legacy C-alpha runs retain their approximation.
     """
     records = []
@@ -427,36 +419,22 @@ def observable_diagnostics(
                 np.asarray(archive["backbone_atom_mask"], dtype=bool),
             ) if "backbone_samples" in archive else None
 
-        if backbone is None:
-            lddt_samples, lddt_support = lddt_proxy_profile(
-                samples, reference, temperature=plddt_proxy_temperature,
-            )
-            lddt_target, target_support = lddt_proxy_profile(
-                target, reference, temperature=plddt_proxy_temperature,
-            )
-            lddt_mask = lddt_support[0] & target_support
-        else:
-            sample_profile, sample_active = backbone_lddt_threshold_profile(
-                backbone[0], backbone[1], atom_mask=backbone[3],
-                temperature=plddt_proxy_temperature,
-            )
-            target_profile, target_active = backbone_lddt_threshold_profile(
-                backbone[2], backbone[1], atom_mask=backbone[3],
-                temperature=plddt_proxy_temperature,
-            )
-            lddt_samples = sample_profile.mean(axis=-1)
-            lddt_target = target_profile.mean(axis=-1)
-            lddt_mask = sample_active[0] & target_active
+        ca_mask = None if backbone is None else backbone[3][:, 1]
+        lddt_samples, sample_active = ca_lddt_error_profile(reference, samples, mask=ca_mask)
+        lddt_target, target_active = ca_lddt_error_profile(reference, target, mask=ca_mask)
+        lddt_mask = sample_active.all(axis=0) & target_active
         if backbone is None:
             pae_samples = pae_ca_frame_sample_errors(samples, reference)
             pae_target = pae_ca_frame_error(reference, target)
+            pair_mask = ~np.eye(len(target), dtype=bool)
         else:
-            pae_samples = backbone_pae_matrix(backbone[0], backbone[1], atom_mask=backbone[3])[0]
-            pae_target = backbone_pae_matrix(backbone[2], backbone[1], atom_mask=backbone[3])[0]
+            pae_samples, pair_mask = backbone_pae_matrix(backbone[0], backbone[1], atom_mask=backbone[3])
+            pae_target, target_pair_mask = backbone_pae_matrix(backbone[2], backbone[1], atom_mask=backbone[3])
+            pair_mask = pair_mask & target_pair_mask
         records.append(
             {
                 "protein_id": Path(path).stem.split("_", 1)[-1],
-                "soft_lddt": _observable_moments(
+                "lddt": _observable_moments(
                     lddt_samples,
                     lddt_target,
                     lddt_mask,
@@ -464,7 +442,7 @@ def observable_diagnostics(
                 "directional_pae": _observable_moments(
                     pae_samples,
                     pae_target,
-                    ~np.eye(len(target), dtype=bool),
+                    pair_mask,
                 ),
             }
         )

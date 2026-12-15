@@ -12,7 +12,9 @@ The tracked experiment repeats
 from a fresh random initialisation, preserving its architecture, seed and
 training schedule while adding dependency-targeted residual scores:
 
-- residue MLP with a two-layer, 16-channel pair CNN;
+- residue MLP with a pair CNN and mean row/column pooling;
+- one-head directional stochastic pair correlation, with a small residual
+  coupling scale and no pair-conditioned value modulation at initialisation;
 - 256 hidden features and 64 latent features;
 - two-layer local-frame decoder with multiplicative OTD neuron masks;
 - optional directional pair-message branch that propagates stochastic decoder
@@ -20,11 +22,14 @@ training schedule while adding dependency-targeted residual scores:
 - uncentred residual ensembles;
 - the baseline global/local PAE cascade and marginal PAE CRPS;
 - the baseline global/local soft-lDDT cascade and marginal soft-lDDT CRPS;
-- joint backbone-residual Energy Score weight `1`;
-- two-residue residual Energy Score weight `1`, equally balanced over sequence
-  lags `1`, `4`, `16` and up to eight nonlocal AF3-reference contacts within
-  15 Angstrom per residue;
-- no coordinate or kinetic penalty in the optimisation objective.
+- one dimensionless, unbiased normalized Mehler-kernel score on the complete
+  gauge-fixed backbone residual field. The resulting bounded characteristic
+  Gaussian kernel contains all orders and has unit diagonal, with bandwidth
+  controlled by `rho=0.5`;
+- a fixed 2-Angstrom coordinate scale and the square root of the number of
+  valid Cartesian coordinates normalize the kernel across protein lengths;
+- a backbone-geometry MAE regularizer. Full-backbone Energy Score, soft-lDDT
+  and PAE scores remain evaluation diagnostics.
 
 There is deliberately no configuration catalogue. Every run records its
 resolved arguments in `training_config.json`, beside its checkpoints.
@@ -32,16 +37,13 @@ resolved arguments in `training_config.json`, beside its checkpoints.
 The optimisation objective is:
 
 ```text
-loss = 2 * global_pae_es + 2 * mean_local_pae_es + marginal_pae_crps
-     + 0.2 * global_soft_lddt_es + 0.2 * mean_local_soft_lddt_es
-     + 0.1 * marginal_soft_lddt_crps
-     + joint_backbone_residual_es + dependency_targeted_edge_residual_es
+loss = mehler_kernel_score + backbone_geometry_mae
 ```
 
-The edge sets are selected only from sequence indices and the AF3 reference,
-never from the experimental target. Each edge jointly scores the two local
-C-alpha residual vectors; averaging first within each edge family prevents the
-dense contact family from dominating the three sequence-lag families.
+The Mehler score uses all distinct pairs of ensemble members as an unbiased
+order-two U-statistic. The target-only kernel value is included so the loss has
+its natural MMD zero; it changes neither gradients nor the optimum. Gauge
+fixing removes global rigid motion before the kernel is evaluated.
 
 The soft-lDDT term jointly scores the complete residue-by-threshold profile,
 using a masked Euclidean distance normalised by the square root of its valid
@@ -105,8 +107,53 @@ few experiment settings that remain intentionally editable.
 
 Use `evaluate.ipynb` for held-out calibration and correlation analysis.
 
+## Small-set experiment with fixed peptide geometry
+
+The 200/30/50 experiment uses the current sparse Transformer without input
+encoders, with 16 protein-shared OTD channels and 8 independently transported
+local channels per residue. Both source and neighbour local codes condition
+the attention masks, and a learned innovation path reaches the decoder.
+
+The internal-coordinate decoder changes phi/psi torsions while preserving AF3
+bond lengths, valence angles and peptide omega. Carbonyl oxygen follows the
+outgoing peptide plane. Prediction-only atom availability and sequence links
+define connected segments; gaps start separate segment poses. These local
+constraints do not enforce nonlocal steric exclusion.
+
+Only multiscale coordinate ES is optimized: no confidence score, geometry
+penalty or kinetic penalty is added. Geometry is constrained by construction.
+The older 16-distance backbone MAE remains a diagnostic and can change with
+valid torsion motion; C-N distances and complete peptide groups are the direct
+checks of the decoder's chemical constraints.
+
+```bash
+PYTHONPATH=src:. .venv313/bin/python -m workflows.train_small_torsion_global_local
+```
+
+This starts a fresh 50-epoch run at constant learning rate 1e-5, with 16
+training samples and 64 validation samples. The test split is disabled.
+Resolved arguments and checkpoints live in
+`runs/small_torsion_global16_local8_es_e50_lr1e5_s0`.
+
 ## Tests
 
 ```bash
 PYTHONPATH=src .venv313/bin/python -m pytest -q tests
+```
+
+## Convex mask curriculum
+
+`workflows.train_small_convex_masks_geometry10` starts from the deterministic
+rigid-head checkpoint. Coordinates are `(1-alpha)*X_det + alpha*X_masks`.
+The structural parameters remain frozen; only mask networks and OTD flows train.
+Alpha advances through 0, 0.1, ..., 1, with one baseline epoch and five epochs
+per subsequent stage. Each stage restores the preceding best checkpoint, starts
+fresh optimizer state, and records its alpha in `training_config.json`.
+Validation stops progression if coordinate accuracy worsens by more than 1%,
+or backbone/C-N MAE rises by more than 0.005 A relative to alpha=0. These are
+development tolerances, not evidence of statistical non-inferiority. Coordinate
+interpolation does not preserve exact peptide geometry. Test stays disabled.
+
+```bash
+PYTHONPATH=src:. .venv313/bin/python -m workflows.train_small_convex_masks_geometry10
 ```

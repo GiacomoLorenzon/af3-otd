@@ -1,14 +1,21 @@
 import numpy as np
 import pytest
+import jax
+import jax.numpy as jnp
 
-from af3_otd.geometry.confidence import backbone_pae_matrix
+from af3_otd.geometry.confidence import (
+    af3_binned_pae,
+    backbone_pae_matrix,
+    ca_lddt_error_profile,
+)
 from af3_otd.geometry.evaluation import (
     _mean_backbone_lddt,
     _mean_backbone_pae,
+    backbone_pae_error,
     otd_pae_ca_frame,
     pae_ca_frame_sample_errors,
 )
-from af3_otd.geometry.frames import backbone_frames, trace_frames
+from af3_otd.geometry.frames import af3_backbone_frames, backbone_frames, trace_frames
 from af3_otd.io.notebooks import evaluate_k_stability
 
 
@@ -41,6 +48,74 @@ def test_exact_backbone_pae_uses_n_ca_c_frames():
     assert pae[0, 1] > 0
 
 
+def test_backbone_frames_match_af3_bisector_convention():
+    backbone = np.asarray([[[-1., 1., 0.], [0., 0., 0.], [2., 0., 0.],
+                            [2.5, .5, 0.]]])
+    frames, valid = af3_backbone_frames(backbone, np.ones((1, 4), bool), 1e-8, np)
+    assert valid[0]
+    w1 = np.asarray([-1., 1., 0.]) / np.sqrt(2.)
+    w2 = np.asarray([1., 0., 0.])
+    expected_e1 = (w1 + w2) / np.linalg.norm(w1 + w2)
+    expected_e2 = (w2 - w1) / np.linalg.norm(w2 - w1)
+    np.testing.assert_allclose(frames[0, :, 0], expected_e1, atol=1e-7)
+    np.testing.assert_allclose(frames[0, :, 1], expected_e2, atol=1e-7)
+
+
+def test_af3_frames_have_finite_gradient_on_padded_backbone():
+    backbone = jnp.asarray([[[-1., 1., 0.], [0., 0., 0.], [2., 0., 0.],
+                             [2.5, .5, 0.]],
+                            [[0., 0., 0.], [0., 0., 0.], [0., 0., 0.],
+                             [0., 0., 0.]]])
+    atom_mask = jnp.asarray([[True] * 4, [False] * 4])
+
+    def frame_sum(values):
+        frames, _ = af3_backbone_frames(values, atom_mask, 1e-8, jnp)
+        return frames.sum()
+
+    gradient = jax.grad(frame_sum)(backbone)
+    assert np.isfinite(np.asarray(gradient)).all()
+
+
+def test_ca_lddt_uses_truth_contacts_for_each_ensemble_member():
+    prediction = np.asarray([[0., 0., 0.], [14., 0., 0.]])
+    truths = np.asarray([
+        [[0., 0., 0.], [14.4, 0., 0.]],
+        [[0., 0., 0.], [15.1, 0., 0.]],
+    ])
+    error, active = ca_lddt_error_profile(prediction, truths)
+    assert active[0].all()
+    assert not active[1].any()  # second truth has no pair inside 15 A
+    np.testing.assert_allclose(error[0], 0.0)  # 0.4 A is below every threshold
+
+
+def test_af3_pae_binning_uses_half_angstrom_centres_and_caps_tail():
+    values = np.asarray([0.0, 0.49, 0.5, 31.9, 100.0])
+    np.testing.assert_allclose(
+        af3_binned_pae(values), [0.25, 0.25, 0.75, 31.75, 31.75]
+    )
+
+
+def test_backbone_pae_error_exposes_support_for_summary_statistics():
+    reference = np.asarray([
+        [[-1., 1., 0.], [0., 0., 0.], [1., 0., 0.], [1.5, .5, 0.]],
+        [[2., 2., 0.], [3., 1., 0.], [4., 1., 0.], [4.5, 1.5, 0.]],
+        [[5., 1., 1.], [6., 1., 0.], [7., 1., 0.], [7.5, 1.5, 0.]],
+    ])
+    target = reference.copy()
+    target[-1, :, 2] += 1.0
+    mask = np.ones((3, 4), dtype=bool)
+    mask[1, 0] = False  # residue 1 cannot define an N-CA-C frame
+
+    error, support = backbone_pae_error(
+        reference, target, mask, return_support=True
+    )
+
+    assert not support[1].any()
+    assert support[0, 1] and support[2, 1]  # measured point only needs CA
+    assert np.all(error[~support] == 0)
+    assert support[0, 2] and support[2, 0]
+
+
 def test_chunked_backbone_summaries_match_full_ensemble():
     reference = np.asarray([
         [[-1., 1., 0.], [0., 0., 0.], [1., 0., 0.], [1.5, .5, 0.]],
@@ -59,15 +134,15 @@ def test_chunked_backbone_summaries_match_full_ensemble():
         atol=1e-7,
     )
 
-    from af3_otd.geometry.confidence import backbone_lddt_threshold_profile
-    full_profile, active = backbone_lddt_threshold_profile(
-        samples, reference, atom_mask=mask, temperature=0.05
+    from af3_otd.geometry.confidence import backbone_lddt_error_profile
+    full_profile, active = backbone_lddt_error_profile(
+        samples, reference, atom_mask=mask
     )
-    support = np.broadcast_to(active[0][None, ..., None], full_profile.shape)
+    support = np.broadcast_to(active[0][None, ...], full_profile.shape)
     atom_count = np.maximum(active[0].sum(axis=-1), 1)
     expected = (
-        np.where(support, full_profile, 0).sum(axis=(-2, -1))
-        / (4 * atom_count[None])
+        np.where(support, full_profile, 0).sum(axis=-1)
+        / atom_count[None]
     ).mean(0)
     np.testing.assert_allclose(
         _mean_backbone_lddt(

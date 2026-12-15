@@ -831,7 +831,29 @@ def plot_training_curves(run_dir, *, figsize=(22, 3.2), show=True):
             "epoch"
         ]
     )
-    if "soft_lddt_crps" in training[0]:
+    if "multiscale_coordinate_es" in training[0]:
+        candidates = (
+            ("scoring_objective", "validation_scoring_objective", "Total objective"),
+            (
+                "multiscale_coordinate_es",
+                "validation_multiscale_coordinate_es",
+                "Multiscale coordinate ES",
+            ),
+            ("coordinate_es_w1", "validation_coordinate_es_w1", "Residue coordinate ES"),
+            (
+                "coordinate_es_global",
+                "validation_coordinate_es_global",
+                "Global coordinate ES",
+            ),
+            (
+                "backbone_geometry_mae",
+                "validation_backbone_geometry_mae",
+                "Inter-residue geometry MAE",
+            ),
+            ("peptide_cn_mae", "validation_peptide_cn_mae", "Peptide C-N MAE"),
+            ("ca_link_mae", "validation_ca_link_mae", "Cα-Cα link MAE"),
+        )
+    elif "soft_lddt_crps" in training[0]:
         candidates = (
             ("scoring_objective", "validation_scoring_objective", "Total objective"),
             (
@@ -953,6 +975,7 @@ def show_evaluation_tables(per_protein_rows, summary_rows, *, height="360px"):
         (("metric", "Metric"), ("af3", "AF3"), ("otd", "OTD")),
         height="150px",
         title="Between-protein correlation of mean errors",
+        description="Spearman between protein means; distinct from mean within-protein Spearman. Values are correlations, not Angstroms.",
         formatters={"af3": number, "otd": number},
         best_groups=((('af3', 'otd'), 'max'),),
     )
@@ -963,9 +986,9 @@ def show_macro_statistics(summary_rows, *, height="260px"):
     summary = {row["metric"]: row for row in summary_rows}
     number = lambda value: "-" if not np.isfinite(value) else f"{float(value):.3f}"
     statistics = (
-        ("between_protein_rho", "Between proteins"),
+        ("macro_rho", "Macro: mean within-protein Spearman"),
         ("pooled_rho", "Pooled"),
-        ("macro_rho", "Macro"),
+        ("between_protein_rho", "Between protein means"),
     )
     for title, af3_key, otd_key in (
         ("lDDT error correlations", "af3_lddt", "otd_lddt"),
@@ -995,10 +1018,10 @@ def show_calibration_diagnostics(calibration, *, height="360px"):
     rows = [
         {
             "protein_id": row["protein_id"],
-            "lddt_rho": row["soft_lddt"]["consistency_rho"],
+            "lddt_rho": row["lddt"]["consistency_rho"],
             "pae_rho": row["directional_pae"]["consistency_rho"],
-            "lddt_z_mean": row["soft_lddt"]["z_mean"],
-            "lddt_z_variance": row["soft_lddt"]["z_variance"],
+            "lddt_z_mean": row["lddt"]["z_mean"],
+            "lddt_z_variance": row["lddt"]["z_variance"],
         }
         for row in diagnostics
     ]
@@ -1008,10 +1031,10 @@ def show_calibration_diagnostics(calibration, *, height="360px"):
         rows,
         (
             ("protein_id", "Protein"),
-            ("lddt_rho", "soft-lDDT rho(e_D,e_F)"),
+            ("lddt_rho", "lDDT rho(e_D,e_F)"),
             ("pae_rho", "PAE rho(e_D,e_F)"),
-            ("lddt_z_mean", "soft-lDDT mean z"),
-            ("lddt_z_variance", "soft-lDDT Var(z)"),
+            ("lddt_z_mean", "lDDT mean z"),
+            ("lddt_z_variance", "lDDT Var(z)"),
         ),
         height=height,
         title="OTD internal consistency and diagnostics",
@@ -1019,10 +1042,10 @@ def show_calibration_diagnostics(calibration, *, height="360px"):
         formatters={key: number for key in numeric_keys},
     )
     quantities = (
-        ("soft_lddt", "consistency_rho", "soft-lDDT rho(e_D,e_F)"),
+        ("lddt", "consistency_rho", "lDDT rho(e_D,e_F)"),
         ("directional_pae", "consistency_rho", "PAE rho(e_D,e_F)"),
-        ("soft_lddt", "z_mean", "soft-lDDT mean z"),
-        ("soft_lddt", "z_variance", "soft-lDDT Var(z)"),
+        ("lddt", "z_mean", "lDDT mean z"),
+        ("lddt", "z_variance", "lDDT Var(z)"),
     )
     summary = []
     for observable, key, label in quantities:
@@ -1047,11 +1070,10 @@ def show_calibration_diagnostics(calibration, *, height="360px"):
 def plot_observable_calibration(calibration, *, output_path=None, show=True):
     """Plot macro quantile calibration for the three evaluated observables."""
     labels = {
-        "soft_lddt_error": "soft-lDDT error (fixed AF3 contacts)",
-        "hard_lddt_error": "hard lDDT error (diagnostic only)",
+        "lddt_error": "CA lDDT error (hard thresholds, truth contacts)",
         "directional_pae": "directional PAE (N-CA-C frame)",
     }
-    figure, axes = plt.subplots(1, 3, figsize=(12.9, 3.4), constrained_layout=True)
+    figure, axes = plt.subplots(1, 2, figsize=(9, 3.4), constrained_layout=True)
     for axis, (name, label) in zip(axes, labels.items()):
         curve = calibration[name]
         axis.plot([0, 1], [0, 1], color=".5", linestyle=":", label="Ideal")
@@ -1081,21 +1103,18 @@ def plot_observable_calibration(calibration, *, output_path=None, show=True):
     return figure
 
 
-def _soft_lddt_signals(path, manifest_row, *, num_samples, temperature):
-    from af3_otd.geometry.confidence import lddt_proxy_profile
+def _lddt_signals(path, manifest_row, *, num_samples):
+    from af3_otd.geometry.confidence import ca_lddt_error_profile
     from af3_otd.geometry.evaluation import _af3_confidence
 
     with np.load(path) as archive:
         samples = np.asarray(archive["coordinate_samples"][:num_samples])
         reference = np.asarray(archive["x_pred"])
         target = np.asarray(archive["x_true"])
-    sample_values, sample_support = lddt_proxy_profile(
-        samples, reference, temperature=temperature
-    )
-    observed, target_support = lddt_proxy_profile(
-        target, reference, temperature=temperature
-    )
-    valid = sample_support[0] & target_support
+        mask = np.asarray(archive["backbone_atom_mask"][:, 1], bool) if "backbone_atom_mask" in archive else None
+    sample_values, sample_support = ca_lddt_error_profile(reference, samples, mask=mask)
+    observed, target_support = ca_lddt_error_profile(reference, target, mask=mask)
+    valid = sample_support.all(axis=0) & target_support
     native_plddt, _ = _af3_confidence(manifest_row, manifest_row["protein_id"])
     return (
         np.where(valid, observed, np.nan),
@@ -1139,14 +1158,13 @@ def plot_difficult_protein_profiles(
         squeeze=False,
     )
     for axis, protein_id in zip(axes[:, 0], selected):
-        observed, otd, af3, _ = _soft_lddt_signals(
+        observed, otd, af3, _ = _lddt_signals(
             path_by_id[protein_id],
             manifest[protein_id],
             num_samples=num_samples,
-            temperature=temperature,
         )
-        axis.plot(observed, color="black", linewidth=1.4, label="Observed soft-lDDT")
-        axis.plot(otd, color="#2563eb", linewidth=1, label="OTD soft-lDDT")
+        axis.plot(observed, color="black", linewidth=1.4, label="Observed 1-lDDT")
+        axis.plot(otd, color="#2563eb", linewidth=1, label="OTD expected 1-lDDT")
         axis.plot(
             af3,
             color="#dc2626",
@@ -1154,7 +1172,7 @@ def plot_difficult_protein_profiles(
             alpha=0.8,
             label="AF3 native 1-pLDDT",
         )
-        axis.set(title=protein_id, ylabel="Soft-lDDT error", ylim=(-0.03, 1.03))
+        axis.set(title=protein_id, ylabel="lDDT error", ylim=(-0.03, 1.03))
         axis.grid(alpha=0.18)
     axes[-1, 0].set_xlabel("Residue index")
     axes[0, 0].legend(ncol=3, frameon=False, fontsize=8)
@@ -1181,11 +1199,10 @@ def show_conditional_contribution(
     rows = []
     for path in sample_paths:
         protein_id = path.stem.split("_", 1)[-1]
-        observed, otd, af3, valid = _soft_lddt_signals(
+        observed, otd, af3, valid = _lddt_signals(
             path,
             manifest[protein_id],
             num_samples=num_samples,
-            temperature=temperature,
         )
         valid &= np.isfinite(observed) & np.isfinite(otd) & np.isfinite(af3)
         observed_rank, otd_rank, af3_rank = map(
@@ -1216,7 +1233,7 @@ def show_conditional_contribution(
         (("protein_id", "Protein"), ("partial_rho", "Partial rank correlation")),
         height=height,
         title="OTD contribution conditional on AF3",
-        description="Partial rank correlation between OTD and observed soft-lDDT error after regressing both ranks on native AF3 confidence.",
+        description="Partial rank correlation between OTD and observed lDDT error after regressing both ranks on native AF3 confidence.",
         formatters={"partial_rho": lambda value: f"{value:.3f}"},
     )
 

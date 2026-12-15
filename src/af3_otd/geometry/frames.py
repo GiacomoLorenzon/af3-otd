@@ -1,7 +1,9 @@
 """Shared differentiable NumPy/JAX C-alpha frames, including termini."""
 
+import math
+
 def backbone_frames(backbone, atom_mask, eps, xp):
-    """Exact PAE residue frames from N-CA-C coordinates; bases are columns."""
+    """Orthonormal residue frames from N-CA-C coordinates; bases are columns."""
     backbone = xp.asarray(backbone)
     atom_mask = xp.asarray(atom_mask, dtype=bool)
     n, ca, c = (backbone[..., index, :] for index in range(3))
@@ -18,6 +20,41 @@ def backbone_frames(backbone, atom_mask, eps, xp):
         & (xp.sum(y_raw**2, axis=-1) > eps)
     )
     frames = xp.stack((x, y, z), axis=-1)
+    return xp.where(valid[..., None, None], frames, 0), valid
+
+
+def af3_backbone_frames(backbone, atom_mask, eps, xp):
+    """Algorithm 29 AF3 PAE frames; bisector bases are stored as columns."""
+    backbone = xp.asarray(backbone)
+    atom_mask = xp.asarray(atom_mask, dtype=bool)
+    n, ca, c = (backbone[..., index, :] for index in range(3))
+    n_raw, c_raw = n - ca, c - ca
+    # Put epsilon inside sqrt as well as in the denominator. ``maximum``
+    # after sqrt keeps the forward value finite but does not prevent the
+    # infinite derivative of sqrt at exactly zero (common on padded atoms),
+    # which subsequently produces 0 * inf = NaN in the masked backward pass.
+    n_norm = xp.sqrt(xp.sum(n_raw**2, axis=-1, keepdims=True) + eps)
+    c_norm = xp.sqrt(xp.sum(c_raw**2, axis=-1, keepdims=True) + eps)
+    w1 = n_raw / xp.maximum(n_norm, eps)
+    w2 = c_raw / xp.maximum(c_norm, eps)
+    e1_raw, e2_raw = w1 + w2, w2 - w1
+    e1_norm = xp.sqrt(xp.sum(e1_raw**2, axis=-1, keepdims=True) + eps)
+    e2_norm = xp.sqrt(xp.sum(e2_raw**2, axis=-1, keepdims=True) + eps)
+    e1 = e1_raw / xp.maximum(e1_norm, eps)
+    e2 = e2_raw / xp.maximum(e2_norm, eps)
+    e3 = xp.cross(e1, e2)
+    e3_norm = xp.sqrt(xp.sum(e3**2, axis=-1, keepdims=True) + eps)
+    e3 = e3 / xp.maximum(e3_norm, eps)
+    valid = (
+        atom_mask[..., 0] & atom_mask[..., 1] & atom_mask[..., 2]
+        & (xp.sum(n_raw**2, axis=-1) > eps)
+        & (xp.sum(c_raw**2, axis=-1) > eps)
+        & (xp.sum(e1_raw**2, axis=-1) > eps)
+        & (xp.sum(e2_raw**2, axis=-1) > eps)
+        & (xp.sum(e3**2, axis=-1) > eps)
+        & (xp.abs(xp.sum(w1 * w2, axis=-1)) < math.cos(math.radians(25.0)))
+    )
+    frames = xp.stack((e1, e2, e3), axis=-1)
     return xp.where(valid[..., None, None], frames, 0), valid
 
 

@@ -1,0 +1,46 @@
+<div id="otd-flow">
+<style>
+#otd-flow{container-type:inline-size;--a:var(--viz-series-1);--b:var(--viz-series-2)}
+#otd-flow section{display:grid;grid-template-columns:1fr 48px 1fr 48px 1fr;text-align:center;align-items:start}
+#otd-flow svg{display:block;width:100%;height:130px;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#otd-flow .link{stroke:currentColor;stroke-width:1.6}
+#otd-flow small{display:block;font-size:12px;margin-top:4px}
+@container(max-width:560px){
+#otd-flow section{display:block;text-align:left}
+#otd-flow article{display:grid;grid-template-columns:45% 1fr;gap:14px;align-items:center}
+#otd-flow svg{height:auto}
+#otd-flow .link{width:36px;height:36px;margin-left:calc(22.5% - 18px);transform:rotate(90deg)}
+}
+</style>
+<h3>Da una previsione a 128 campioni</h3>
+<section>
+<article>
+<svg viewBox="0 0 180 120" stroke="var(--a)" stroke-width="4" aria-label="Traccia schematica del backbone AF3">
+<path d="M8 77C45 112 57 42 23 48S54 112 70 66C91 9 108 11 124 66S172 98 164 60Q155 33 140 42"/>
+</svg>
+<div>AlphaFold 3<small>Backbone e informazioni sui residui e sulle loro coppie</small></div>
+</article>
+<svg class="link" viewBox="0 0 48 48"><path d="M3 24H44L36 17M44 24L36 31"/></svg>
+<article>
+<svg viewBox="0 0 180 120" stroke="var(--b)" stroke-width="2" aria-label="Le varianti OTD si discostano dalla traccia AF3 soprattutto nel loop centrale">
+<path d="M8 77C45 112 57 42 23 48S54 112 70 66C91 9 108 11 124 66S172 98 164 60Q155 33 140 42" stroke="var(--a)" stroke-dasharray="4 4" stroke-width="3"/>
+<path d="M8 79C45 110 57 44 23 49S54 114 70 68C93 28 116 69 124 68S172 94 164 59Q155 32 140 44"/>
+<path d="M8 75C45 114 57 40 23 46S54 109 70 64C77 1 124 -6 124 64S172 101 164 62Q155 35 140 40"/>
+<path d="M8 78C45 109 57 41 23 50S54 115 70 67C104 0 95 64 124 67S172 100 164 58Q155 31 140 43"/>
+<path d="M8 76C45 113 57 43 23 47S54 111 70 65C78 89 116 11 124 65S172 96 164 61Q155 34 140 41"/>
+</svg>
+<div>Decoder OTD + rumore<small>Varianti del backbone sovrapposte alla traccia AF3</small></div>
+</article>
+<svg class="link" viewBox="0 0 48 48"><path d="M3 24H44L36 17M44 24L36 31"/></svg>
+<article>
+<svg viewBox="0 0 180 120" aria-label="Profilo pLDDT con calo centrale e matrice PAE con errori più alti nella stessa regione">
+<path stroke="var(--b)" stroke-width="3" d="M17 12L38 15L50 10L63 14L74 28L91 36L100 26L116 11L138 16L161 10"/>
+<g fill="var(--b)"><rect x="57" y="46" width="66" height="66" opacity=".14"/><path d="M79 46H101V112H79Z M57 68H123V90H57Z" fill-rule="evenodd" opacity=".78"/></g>
+<path stroke="var(--background)" d="M68 46V112M79 46V112M90 46V112M101 46V112M112 46V112M57 57H123M57 68H123M57 79H123M57 90H123M57 101H123"/>
+</svg>
+<div>Confidenza stimata<small>pLDDT per residuo<br>PAE per coppia di residui</small></div>
+</article>
+</section>
+<hr>
+<div class="text-small">Esempio schematico · In validazione si usano 128 campioni per proteina. Qui ne sono illustrati quattro.</div>
+</div>

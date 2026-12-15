@@ -102,6 +102,43 @@ def test_rich_pair_pooling_uses_multiple_summaries_and_respects_padding():
     assert np.linalg.norm(
         np.asarray(gradients["pair_rich_fuse"]["weight"])
     ) > 0
+
+
+def test_directional_pair_context_preserves_padding_and_has_gradients():
+    length, valid_length = 6, 4
+    params = init_params(
+        jax.random.PRNGKey(91), single_dim=6, pair_dim=4,
+        hidden_dim=16, latent_dim=8, flow_width=8, flow_steps=2,
+        pair_cnn_channels=5,
+        pair_context_layers=2, pair_context_heads=3, pair_context_dim=4,
+        pair_context_initial_scale=0.01,
+    )
+    batch = {
+        "single": jax.random.normal(jax.random.PRNGKey(92), (1, length, 6)),
+        "pair": jax.random.normal(
+            jax.random.PRNGKey(93), (1, length, length, 4)
+        ),
+        "x_pred": jax.random.normal(jax.random.PRNGKey(94), (1, length, 3)),
+        "mask": jnp.arange(length)[None] < valid_length,
+    }
+    kwargs = dict(num_samples=2, latent_dim=8, flow_width=8, flow_steps=2)
+
+    def loss(parameters):
+        samples, _, _ = sample_residuals(
+            parameters, batch, jax.random.PRNGKey(95), **kwargs
+        )
+        return jnp.square(samples).sum()
+
+    samples, _, _ = sample_residuals(
+        params, batch, jax.random.PRNGKey(95), **kwargs
+    )
+    gradients = jax.grad(loss)(params)
+    assert np.allclose(np.asarray(samples[:, :, valid_length:]), 0)
+    assert len(params["pair_context_blocks"]) == 2
+    for block in gradients["pair_context_blocks"]:
+        assert np.isfinite(np.asarray(block["pair_attention"]["weight"])).all()
+        assert np.linalg.norm(np.asarray(block["pair_attention"]["weight"])) > 0
+        assert np.linalg.norm(np.asarray(block["up"]["weight"])) > 0
     assert all(np.isfinite(np.asarray(x)).all() for x in jax.tree.leaves(gradients))
 
 
@@ -138,6 +175,138 @@ def test_global_dropout_fraction_is_validated():
             dropout, jax.random.PRNGKey(33), jnp.ones((1, 2), dtype=bool),
             num_samples=2, flow_steps=1, global_dropout_fraction=1.1,
         )
+
+
+def test_otd_joint_coordinate_field_couples_one_draw_across_residues():
+    length = 5
+    params = init_params(
+        jax.random.PRNGKey(120), single_dim=6, pair_dim=4,
+        hidden_dim=16, latent_dim=8, decoder_layers=2,
+        flow_width=8, flow_depth=1, flow_steps=2,
+        pair_cnn_channels=4, joint_coordinate_latent_dim=6,
+        joint_coordinate_layers=2, joint_coordinate_initial_scale=0.1,
+    )
+    batch = {
+        "single": jax.random.normal(jax.random.PRNGKey(121), (1, length, 6)),
+        "pair": jax.random.normal(
+            jax.random.PRNGKey(122), (1, length, length, 4)
+        ),
+        "x_pred": jnp.asarray([[
+            [0., 0., 0.], [3.8, 0., 0.], [7.6, .2, 0.],
+            [11.4, .4, 0.], [0., 0., 0.],
+        ]]),
+        "mask": jnp.asarray([[True, True, True, True, False]]),
+        "backbone_mask": jnp.asarray([[True, True, True, False]]),
+    }
+    kwargs = dict(
+        num_samples=3, latent_dim=8, flow_width=8, flow_steps=2,
+        joint_coordinate_latent_dim=6, joint_coordinate_layers=2,
+        joint_coordinate_initial_scale=0.1,
+    )
+
+    def loss(parameters):
+        residuals, _, _ = sample_residuals(
+            parameters, batch, jax.random.PRNGKey(123), **kwargs
+        )
+        return jnp.mean(residuals**2)
+
+    residuals, _, _ = sample_residuals(
+        params, batch, jax.random.PRNGKey(123), **kwargs
+    )
+    gradients = jax.grad(loss)(params)
+
+    assert residuals.shape == (1, 3, length, 3)
+    np.testing.assert_allclose(residuals[:, :, -1], 0.0)
+    assert not np.allclose(residuals[:, 0, :4], residuals[:, 1, :4])
+    for name in (
+        "joint_coordinate_down", "joint_coordinate_attention",
+        "joint_coordinate_value", "joint_coordinate_fuse",
+    ):
+        leaves = jax.tree.leaves(gradients[name])
+        assert all(np.isfinite(np.asarray(leaf)).all() for leaf in leaves)
+        assert any(np.linalg.norm(np.asarray(leaf)) > 0 for leaf in leaves)
+
+
+def test_otd_structural_flow_is_equivariant_and_flow_matching_is_trainable():
+    length = 4
+    ca = jnp.stack(
+        (jnp.arange(length) * 3.8, jnp.zeros(length), jnp.zeros(length)), axis=-1
+    )
+    offsets = jnp.asarray([
+        [-1.2, .7, 0.], [0., 0., 0.], [1.3, .4, 0.], [2.1, 1., 0.]
+    ])
+    reference = ca[:, None, :] + offsets[None]
+    target = reference.at[2:, :, 1].add(.25)
+    atom_mask = jnp.ones((1, length, 4), dtype=bool)
+    mask = jnp.ones((1, length), dtype=bool)
+    batch = {
+        "single": jax.random.normal(jax.random.PRNGKey(131), (1, length, 6)),
+        "pair": jax.random.normal(
+            jax.random.PRNGKey(132), (1, length, length, 4)
+        ),
+        "x_pred": reference[None, :, 1],
+        "backbone_pred": reference[None],
+        "backbone_true": target[None],
+        "backbone_atom_mask": atom_mask,
+        "mask": mask,
+        "backbone_mask": jnp.ones((1, length - 1), dtype=bool),
+    }
+    params = init_params(
+        jax.random.PRNGKey(130), single_dim=6, pair_dim=4,
+        hidden_dim=16, latent_dim=8, decoder_layers=2,
+        flow_width=8, flow_depth=1, flow_steps=2,
+        pair_cnn_channels=4, backbone_atoms=4,
+        joint_coordinate_latent_dim=6, joint_coordinate_layers=2,
+        joint_coordinate_initial_scale=0.1, structural_flow_steps=3,
+        structural_flow_base_scale=0.1,
+    )
+    kwargs = dict(
+        num_samples=2, latent_dim=8, flow_width=8, flow_steps=2,
+        joint_coordinate_latent_dim=6, joint_coordinate_layers=2,
+        joint_coordinate_initial_scale=0.1, structural_flow_steps=3,
+        structural_flow_base_scale=0.1,
+    )
+    key = jax.random.PRNGKey(133)
+    _, coordinates, _, flow_loss = sample_backbone_residuals(
+        params, batch, key, return_flow_loss=True, **kwargs
+    )
+    assert np.isfinite(flow_loss)
+
+    angle = .6
+    rotation = jnp.asarray([
+        [jnp.cos(angle), -jnp.sin(angle), 0.],
+        [jnp.sin(angle), jnp.cos(angle), 0.],
+        [0., 0., 1.],
+    ])
+    translation = jnp.asarray([2., -3., 1.])
+    transformed = dict(batch)
+    transformed["backbone_pred"] = batch["backbone_pred"] @ rotation.T + translation
+    transformed["backbone_true"] = batch["backbone_true"] @ rotation.T + translation
+    transformed["x_pred"] = transformed["backbone_pred"][..., 1, :]
+    _, moved, _, _ = sample_backbone_residuals(
+        params, transformed, key, return_flow_loss=True, **kwargs
+    )
+    np.testing.assert_allclose(
+        moved, coordinates @ rotation.T + translation, rtol=2e-5, atol=2e-5
+    )
+
+    def loss(parameters):
+        return sample_backbone_residuals(
+            parameters, batch, key, return_flow_loss=True, **kwargs
+        )[3]
+
+    gradients = jax.grad(loss)(params)
+    base_leaves = jax.tree.leaves(gradients["structural_flow_base"])
+    assert all(np.isfinite(np.asarray(leaf)).all() for leaf in base_leaves)
+    for name in (
+        "structural_flow_state", "structural_flow_time",
+        "structural_flow_velocity", "structural_flow_pair_down",
+        "structural_flow_pair_up", "structural_flow_geometry",
+        "structural_flow_geometry_attention",
+    ):
+        leaves = jax.tree.leaves(gradients[name])
+        assert all(np.isfinite(np.asarray(leaf)).all() for leaf in leaves)
+        assert any(np.linalg.norm(np.asarray(leaf)) > 0 for leaf in leaves)
 
 
 def test_low_rank_shared_modes_are_stochastic_and_differentiable():
@@ -488,3 +657,55 @@ def test_pointwise_pair_encoder_uses_no_spatial_kernel():
     np.testing.assert_allclose(
         np.tanh(np.asarray(params["pair_message_scale"])), 0.01, rtol=1e-5
     )
+
+
+def test_otd_equivariant_coordinate_gnn_is_pathwise_se3_equivariant():
+    length = 5
+    ca = jnp.stack((
+        jnp.arange(length) * 3.8, jnp.sin(jnp.arange(length)), jnp.zeros(length)
+    ), axis=-1)
+    offsets = jnp.asarray([[-1.2, .7, 0.], [0., 0., 0.], [1.3, .4, 0.], [2.1, 1., 0.]])
+    reference = ca[:, None] + offsets[None]
+    batch = {
+        "single": jax.random.normal(jax.random.PRNGKey(201), (1, length, 6)),
+        "pair": jax.random.normal(jax.random.PRNGKey(202), (1, length, length, 4)),
+        "x_pred": reference[None, :, 1], "backbone_pred": reference[None],
+        "backbone_atom_mask": jnp.ones((1, length, 4), dtype=bool),
+        "mask": jnp.ones((1, length), dtype=bool),
+        "backbone_mask": jnp.ones((1, length - 1), dtype=bool),
+    }
+    params = init_params(
+        jax.random.PRNGKey(200), single_dim=6, pair_dim=4, hidden_dim=16,
+        latent_dim=8, decoder_layers=2, flow_width=8, flow_steps=2,
+        pair_cnn_channels=4, backbone_atoms=4, joint_coordinate_latent_dim=6,
+        equivariant_coordinate_layers=2,
+    )
+    kwargs = dict(
+        num_samples=3, latent_dim=8, flow_width=8, flow_steps=2,
+        joint_coordinate_latent_dim=6, equivariant_coordinate_layers=2,
+    )
+    key = jax.random.PRNGKey(203)
+    residuals, coordinates, _ = sample_backbone_residuals(params, batch, key, **kwargs)
+    angle = .7
+    rotation = jnp.asarray([
+        [jnp.cos(angle), -jnp.sin(angle), 0.],
+        [jnp.sin(angle), jnp.cos(angle), 0.], [0., 0., 1.],
+    ])
+    translation = jnp.asarray([2., -1., 3.])
+    moved_batch = dict(batch)
+    moved_batch["backbone_pred"] = batch["backbone_pred"] @ rotation.T + translation
+    moved_batch["x_pred"] = moved_batch["backbone_pred"][..., 1, :]
+    _, moved, _ = sample_backbone_residuals(params, moved_batch, key, **kwargs)
+    np.testing.assert_allclose(
+        moved, coordinates @ rotation.T + translation, rtol=3e-5, atol=3e-5
+    )
+    assert not np.allclose(residuals[:, 0], residuals[:, 1])
+
+    def loss(parameters):
+        return jnp.mean(sample_backbone_residuals(
+            parameters, batch, key, **kwargs
+        )[0] ** 2)
+
+    gradients = jax.grad(loss)(params)["equivariant_coordinate_blocks"]
+    assert all(np.isfinite(np.asarray(x)).all() for x in jax.tree.leaves(gradients))
+    assert any(np.linalg.norm(np.asarray(x)) > 0 for x in jax.tree.leaves(gradients))

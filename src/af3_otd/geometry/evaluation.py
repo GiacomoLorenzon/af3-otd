@@ -27,8 +27,11 @@ from rich.progress import (
 )
 
 from af3_otd.geometry.confidence import (
-    backbone_lddt_threshold_profile,
+    af3_binned_pae,
+    backbone_lddt_error_profile,
     backbone_pae_matrix,
+    ca_lddt_error_profile,
+    lddt_error_profile,
 )
 from af3_otd.io.data import aligned_indices
 from af3_otd.geometry.frames import trace_frames as _trace_frames
@@ -239,15 +242,7 @@ def point_prediction_summaries(
             f"incompatible sample/reference shapes: "
             f"{coordinate_samples.shape}, {x_af3.shape}"
         )
-    mean_lddt_error = np.zeros(len(x_af3))
-    for sample in coordinate_samples:
-        # Keep the observed evaluation target hard, but use a smooth expected
-        # error for OTD. A finite ensemble can otherwise fall entirely below
-        # the first 0.5 A threshold and produce a constant, undefined signal.
-        mean_lddt_error += residue_soft_lddt_error(
-            x_af3, sample, reference=x_af3
-        )
-    scale = 1.0 / len(coordinate_samples)
+    sample_lddt_error, _ = lddt_error_profile(coordinate_samples, x_af3)
     pae = (
         _mean_backbone_pae(
             backbone_samples, backbone_reference, backbone_atom_mask,
@@ -255,7 +250,7 @@ def point_prediction_summaries(
         if backbone_samples is not None
         else otd_pae_ca_frame(coordinate_samples, reference=x_af3)
     )
-    return mean_lddt_error * scale, pae
+    return sample_lddt_error.mean(axis=0), pae
 
 
 def _mean_backbone_pae(samples, reference, atom_mask, chunk_size=8):
@@ -275,13 +270,28 @@ def _mean_backbone_pae(samples, reference, atom_mask, chunk_size=8):
     return total / len(samples)
 
 
+def _mean_backbone_pae_af3(samples, reference, atom_mask, chunk_size=8):
+    """Ensemble PAE expressed through the same 64 bin centres as AF3."""
+    samples = np.asarray(samples)
+    if len(samples) < 1 or chunk_size < 1:
+        raise ValueError("Need at least one sample and a positive chunk_size")
+    total = np.zeros((samples.shape[1], samples.shape[1]), dtype=np.float64)
+    for start in range(0, len(samples), chunk_size):
+        errors, _ = backbone_pae_matrix(
+            samples[start:start + chunk_size], reference,
+            atom_mask=atom_mask, array_module=np,
+        )
+        total += af3_binned_pae(errors).sum(axis=0, dtype=np.float64)
+    return total / len(samples)
+
+
 def _mean_backbone_lddt(
     samples,
     reference,
     atom_mask,
     atom_support,
     *,
-    temperature,
+    temperature=None,
     chunk_size=4,
 ):
     """Average backbone lDDT profiles with bounded host-memory usage."""
@@ -292,30 +302,33 @@ def _mean_backbone_lddt(
     atom_count = np.maximum(atom_support.sum(axis=-1), 1)
     total = np.zeros(samples.shape[1], dtype=np.float64)
     for start in range(0, len(samples), chunk_size):
-        profile, _ = backbone_lddt_threshold_profile(
+        profile, _ = backbone_lddt_error_profile(
             samples[start:start + chunk_size],
             reference,
             atom_mask=atom_mask,
-            temperature=temperature,
             array_module=np,
         )
-        support = np.broadcast_to(
-            atom_support[None, ..., None], profile.shape
-        )
+        support = np.broadcast_to(atom_support[None, ...], profile.shape)
         values = (
-            np.where(support, profile, 0).sum(axis=(-2, -1))
-            / (4 * atom_count[None])
+            np.where(support, profile, 0).sum(axis=-1) / atom_count[None]
         )
         total += values.sum(axis=0, dtype=np.float64)
         del profile, support, values
     return total / len(samples)
 
 
-def backbone_pae_error(predicted, target, atom_mask=None):
-    """Observed directional PAE in exact N-CA-C residue frames."""
-    return backbone_pae_matrix(
+def backbone_pae_error(predicted, target, atom_mask=None, *, return_support=False):
+    """Observed directional PAE in exact N-CA-C residue frames.
+
+    Unsupported entries are represented as zero by ``backbone_pae_matrix`` for
+    efficient array operations.  Callers computing statistics must therefore
+    request and apply the support mask rather than treating those zeros as
+    observations.
+    """
+    error, support = backbone_pae_matrix(
         target, predicted, atom_mask=atom_mask, array_module=np
-    )[0]
+    )
+    return (error, support) if return_support else error
 
 
 def dispersion_summaries(coordinate_samples, x_true):
@@ -606,6 +619,7 @@ def evaluate_run(
         "otd_lddt",
         "af3_pae",
         "otd_pae",
+        "otd_pae_raw",
         "epsilon_df_residue",
         "epsilon_df_pair",
         "geometry_df_residue",
@@ -638,33 +652,28 @@ def evaluate_run(
         if len(native_plddt) != len(x_pred):
             raise ValueError(f"confidence alignment failed for {protein_id}")
 
-        if backbone is None:
-            observed_lddt = 1.0 - residue_lddt(x_pred, x_true)
-            backbone_lddt = None
-        else:
-            lddt_temperature = training_config.get(
-                "plddt_proxy_temperature", 0.05
-            )
-            target_profile, target_active = backbone_lddt_threshold_profile(
-                backbone[2], backbone[1], atom_mask=backbone[3],
-                temperature=lddt_temperature, array_module=np,
-            )
-            atom_support = target_active
-            atom_count = np.maximum(atom_support.sum(axis=-1), 1)
-            observed_lddt = (
-                np.where(atom_support[..., None], target_profile, 0).sum(
-                    axis=(-2, -1)
-                )
-                / (4 * atom_count)
-            )
-            backbone_lddt = _mean_backbone_lddt(
-                backbone[0], backbone[1], backbone[3], atom_support,
-                temperature=lddt_temperature,
-            )
-        observed_pair = (
-            backbone_pae_error(backbone[1], backbone[2], backbone[3])
-            if backbone is not None else pae_ca_frame_error(x_pred, x_true)
+        lddt_temperature = training_config.get("plddt_proxy_temperature", 0.05)
+        ca_mask = (
+            np.ones(len(x_pred), dtype=bool)
+            if backbone is None else backbone[3][:, 1]
         )
+        # AF3's exported CA pLDDT is evaluated against CA representatives and
+        # its 15-A contact set is defined on the possible ground truth.
+        observed_lddt, observed_lddt_active = ca_lddt_error_profile(
+            x_pred, x_true, mask=ca_mask, array_module=np,
+        )
+        sample_lddt, sample_lddt_active = ca_lddt_error_profile(
+            x_pred, samples, mask=ca_mask, array_module=np,
+        )
+        otd_lddt = sample_lddt.mean(axis=0)
+        lddt_support = observed_lddt_active & sample_lddt_active.all(axis=0)
+        if backbone is not None:
+            observed_pair, pair_support = backbone_pae_error(
+                backbone[1], backbone[2], backbone[3], return_support=True
+            )
+        else:
+            observed_pair = pae_ca_frame_error(x_pred, x_true)
+            pair_support = ~np.eye(len(x_pred), dtype=bool)
 
         if use_gpu:
             try:
@@ -682,7 +691,6 @@ def evaluate_run(
                 )
                 use_gpu = False
         if use_gpu:
-            otd_lddt = point["otd_lddt_uncertainty"]
             otd_pae = point["otd_pae"]
             if backbone is not None:
                 otd_pae = point_prediction_summaries(
@@ -694,7 +702,7 @@ def evaluate_run(
             epsilon_f_residue = dispersion["epsilon_f_residue"]
             epsilon_f_pair = dispersion["epsilon_f_pair"]
         else:
-            otd_lddt, otd_pae = point_prediction_summaries(
+            _, otd_pae = point_prediction_summaries(
                 samples, x_pred, backbone_samples=None if backbone is None else backbone[0],
                 backbone_reference=None if backbone is None else backbone[1],
                 backbone_atom_mask=None if backbone is None else backbone[3],
@@ -706,8 +714,14 @@ def evaluate_run(
                 epsilon_f_pair,
             ) = dispersion_summaries(samples, x_true)
 
-        if backbone_lddt is not None:
-            otd_lddt = backbone_lddt
+        otd_pae_raw = otd_pae
+        if backbone is not None:
+            otd_pae = _mean_backbone_pae_af3(
+                backbone[0], backbone[1], backbone[3]
+            )
+        else:
+            realised_pae = pae_ca_frame_sample_errors(samples, x_pred)
+            otd_pae = af3_binned_pae(realised_pae).mean(axis=0)
 
         geometry_d_residue, geometry_f_residue = (
             epsilon_d_residue, epsilon_f_residue
@@ -733,16 +747,18 @@ def evaluate_run(
             pair_consistency_mask = ~np.eye(len(x_pred), dtype=bool)
             artifact_residue_d, artifact_residue_f = epsilon_d_residue, epsilon_f_residue
 
-        residue_mask = (
-            np.ones(len(x_pred), dtype=bool)
-            if backbone is None else atom_support.any(axis=-1)
-        )
-        pair_mask = ~np.eye(len(x_pred), dtype=bool)
+        residue_mask = lddt_support
+        # Exact backbone PAE is defined only when residue i has a valid N-CA-C
+        # alignment frame and residue j has a valid measured C-alpha.  Do not
+        # include unsupported entries, which are stored as zeros, in summary
+        # correlations.
+        pair_mask = pair_support
         metrics = (
             ("af3_lddt", 1.0 - native_plddt / 100.0, observed_lddt, residue_mask),
             ("otd_lddt", otd_lddt, observed_lddt, residue_mask),
             ("af3_pae", native_pae, observed_pair, pair_mask),
             ("otd_pae", otd_pae, observed_pair, pair_mask),
+            ("otd_pae_raw", otd_pae_raw, observed_pair, pair_mask),
             (
                 "epsilon_df_residue",
                 epsilon_d_residue,
@@ -759,11 +775,7 @@ def evaluate_run(
             ("geometry_df_pair", geometry_d_pair, geometry_f_pair, pair_mask),
         )
         if use_proxy:
-            from af3_otd.geometry.confidence import expected_plddt_proxy
-            proxy = expected_plddt_proxy(
-                samples, x_pred,
-                temperature=training_config.get("plddt_proxy_temperature", 0.1),
-            )
+            proxy = lddt_error_profile(samples, x_pred)[0].mean(axis=0)
             metrics += (("otd_plddt_proxy", proxy, observed_lddt, residue_mask),)
         row = {
             "protein_id": protein_id,
@@ -809,6 +821,7 @@ def evaluate_run(
                 geometry_residue_fit_error=np.asarray(geometry_f_residue, dtype=np.float32),
                 af3_pae=np.asarray(native_pae, dtype=np.float32),
                 otd_pae=np.asarray(otd_pae, dtype=np.float32),
+                otd_pae_raw=np.asarray(otd_pae_raw, dtype=np.float32),
                 pair_dispersion=np.asarray(epsilon_d_pair, dtype=np.float32),
                 pair_fit_error=np.asarray(epsilon_f_pair, dtype=np.float32),
                 geometry_pair_dispersion=np.asarray(geometry_d_pair, dtype=np.float32),
@@ -931,11 +944,11 @@ def _pad_backbone(samples, reference, target, atom_mask, *, bucket_size=128):
 
 @partial(jax.jit, static_argnames=("temperature",))
 def _gpu_backbone_lddt_values(coordinates, reference, atom_mask, temperature):
-    profile, active = backbone_lddt_threshold_profile(
+    profile, active = backbone_lddt_error_profile(
         coordinates, reference, atom_mask=atom_mask,
-        temperature=temperature, array_module=jnp,
+        array_module=jnp,
     )
-    return profile.mean(axis=-1), active
+    return profile, active
 
 
 @jax.jit
@@ -949,7 +962,7 @@ def backbone_es_observable_terms(
     samples, reference, target, atom_mask, *, temperature=0.05,
     backend="cpu", lddt_chunk_size=4, pae_chunk_size=16,
 ):
-    """Exact ES disagreement/fit terms for backbone soft-lDDT and PAE."""
+    """Exact ES disagreement/fit terms for hard backbone lDDT and PAE."""
     samples, reference, target, atom_mask, length = _pad_backbone(
         samples, reference, target, atom_mask
     )
@@ -965,11 +978,11 @@ def backbone_es_observable_terms(
                 temperature,
             )
             return np.asarray(values), np.asarray(active)
-        profile, active = backbone_lddt_threshold_profile(
+        profile, active = backbone_lddt_error_profile(
             coordinates, reference, atom_mask=atom_mask,
-            temperature=temperature, array_module=np,
+            array_module=np,
         )
-        return profile.mean(axis=-1), active
+        return profile, active
 
     def pae_values(coordinates):
         if use_gpu:

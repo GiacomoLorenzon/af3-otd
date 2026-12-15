@@ -113,12 +113,22 @@ def init_params(
     pair_masked_convolution=False,
     pair_pooling_heads=0,
     pair_rich_initial_scale=0.0,
+    pair_context_layers=0,
+    pair_context_heads=4,
+    pair_context_dim=32,
+    pair_context_initial_scale=0.01,
     pair_stochastic_dim=0,
     pair_stochastic_initial_scale=0.0,
     pair_correlation_dim=0,
     pair_correlation_heads=1,
     pair_correlation_initial_scale=0.0,
     pair_correlation_value_initial_scale=0.0,
+    joint_coordinate_latent_dim=0,
+    joint_coordinate_layers=2,
+    joint_coordinate_initial_scale=0.05,
+    structural_flow_steps=0,
+    structural_flow_base_scale=0.1,
+    equivariant_coordinate_layers=0,
     pair_message_passing=False,
     pair_message_initial_scale=0.1,
     dropout_probability=0.5,
@@ -140,6 +150,14 @@ def init_params(
         raise ValueError("shared_mode_initial_scale must be in [0, 1)")
     if not 0.0 <= pair_rich_initial_scale < 1.0:
         raise ValueError("pair_rich_initial_scale must be in [0, 1)")
+    if pair_context_layers < 0:
+        raise ValueError("pair_context_layers must be non-negative")
+    if pair_context_heads < 1:
+        raise ValueError("pair_context_heads must be positive")
+    if pair_context_dim < 1:
+        raise ValueError("pair_context_dim must be positive")
+    if not 0.0 <= pair_context_initial_scale < 1.0:
+        raise ValueError("pair_context_initial_scale must be in [0, 1)")
     if pair_stochastic_dim < 0:
         raise ValueError("pair_stochastic_dim must be non-negative")
     if not 0.0 <= pair_stochastic_initial_scale < 1.0:
@@ -154,6 +172,22 @@ def init_params(
         raise ValueError(
             "pair_correlation_value_initial_scale must be in [0, 1)"
         )
+    if joint_coordinate_latent_dim < 0:
+        raise ValueError("joint_coordinate_latent_dim must be non-negative")
+    if joint_coordinate_layers < 1:
+        raise ValueError("joint_coordinate_layers must be positive")
+    if not 0.0 <= joint_coordinate_initial_scale < 1.0:
+        raise ValueError("joint_coordinate_initial_scale must be in [0, 1)")
+    if structural_flow_steps < 0:
+        raise ValueError("structural_flow_steps must be non-negative")
+    if structural_flow_steps and not joint_coordinate_latent_dim:
+        raise ValueError("structural flow requires joint_coordinate_latent_dim")
+    if structural_flow_base_scale <= 0.0:
+        raise ValueError("structural_flow_base_scale must be positive")
+    if equivariant_coordinate_layers < 0:
+        raise ValueError("equivariant_coordinate_layers must be non-negative")
+    if equivariant_coordinate_layers and backbone_atoms != 4:
+        raise ValueError("equivariant coordinate updates require N-CA-C-O backbones")
     if stochastic_pair_masks and not pair_message_passing:
         raise ValueError("stochastic_pair_masks requires pair_message_passing")
     if not 0.0 <= pair_message_initial_scale < 1.0:
@@ -224,6 +258,35 @@ def init_params(
             jnp.arctanh(pair_rich_initial_scale)
         )
         next_pair_key += 1
+    if pair_context_layers:
+        context_keys = jax.random.split(
+            jax.random.fold_in(key, 1069), 7 * pair_context_layers
+        )
+        parameters["pair_context_blocks"] = []
+        for index in range(pair_context_layers):
+            block_keys = context_keys[7 * index : 7 * (index + 1)]
+            parameters["pair_context_blocks"].append({
+                "node": _linear(block_keys[0], hidden_dim, pair_context_dim),
+                "pair": _linear(
+                    block_keys[1], pair_cnn_channels, pair_context_dim
+                ),
+                "source_attention": _linear(
+                    block_keys[2], pair_context_dim, pair_context_heads
+                ),
+                "target_attention": _linear(
+                    block_keys[3], pair_context_dim, pair_context_heads
+                ),
+                "pair_attention": _linear(
+                    block_keys[4], pair_cnn_channels, pair_context_heads
+                ),
+                "up": _linear(
+                    block_keys[5],
+                    2 * pair_context_heads * pair_context_dim,
+                    hidden_dim,
+                ),
+                "gate": _linear(block_keys[6], hidden_dim, hidden_dim),
+                "scale": jnp.asarray(jnp.arctanh(pair_context_initial_scale)),
+            })
     if pair_message_passing:
         # A directional attention map and one message transform per decoder
         # layer let stochastic residue features induce pair-dependent
@@ -308,6 +371,87 @@ def init_params(
         parameters["pair_correlation_scale"] = jnp.asarray(
             jnp.arctanh(pair_correlation_initial_scale)
         )
+    if joint_coordinate_latent_dim:
+        # OTD transports the complete decoder-mask vector.  This path turns
+        # that transported draw into one continuous, protein-wide latent
+        # field before any coordinate is emitted.  Pair-conditioned message
+        # passing couples residue codes, while the pooled code carries global
+        # modes.  Every decoder layer sees the same joint realization.
+        joint_keys = jax.random.split(
+            jax.random.fold_in(key, 2027), 4 + decoder_layers
+        )
+        parameters["joint_coordinate_down"] = _linear(
+            joint_keys[0], hidden_dim * decoder_layers,
+            joint_coordinate_latent_dim,
+        )
+        parameters["joint_coordinate_attention"] = _linear(
+            joint_keys[1], pair_cnn_channels, 1
+        )
+        parameters["joint_coordinate_value"] = _linear(
+            joint_keys[2], pair_cnn_channels, joint_coordinate_latent_dim
+        )
+        parameters["joint_coordinate_fuse"] = _linear(
+            joint_keys[3], 4 * joint_coordinate_latent_dim,
+            joint_coordinate_latent_dim,
+        )
+        parameters["joint_coordinate_up"] = [
+            _linear(joint_keys[4 + index], joint_coordinate_latent_dim, hidden_dim)
+            for index in range(decoder_layers)
+        ]
+        parameters["joint_coordinate_scale"] = jnp.asarray(
+            jnp.arctanh(joint_coordinate_initial_scale)
+        )
+    if structural_flow_steps:
+        flow_keys = jax.random.split(jax.random.fold_in(key, 2081), 8)
+        parameters["structural_flow_base"] = _linear(
+            flow_keys[0], joint_coordinate_latent_dim, 6
+        )
+        parameters["structural_flow_base"]["weight"] *= structural_flow_base_scale
+        parameters["structural_flow_state"] = _linear(flow_keys[1], 6, hidden_dim)
+        parameters["structural_flow_time"] = _linear(flow_keys[2], 4, hidden_dim)
+        parameters["structural_flow_velocity"] = _linear(flow_keys[3], hidden_dim, 6)
+        parameters["structural_flow_velocity"]["weight"] *= 1e-3
+        parameters["structural_flow_pair_down"] = _linear(
+            flow_keys[4], 6, joint_coordinate_latent_dim
+        )
+        parameters["structural_flow_pair_up"] = _linear(
+            flow_keys[5], 2 * joint_coordinate_latent_dim, hidden_dim
+        )
+        # Geometry is recomputed from the evolving SE(3) state at every flow
+        # step.  Pair displacements and relative rotations are expressed in
+        # the source residue's current frame, hence are invariant to a global
+        # rigid transform while retaining directional structural information.
+        parameters["structural_flow_geometry"] = _linear(
+            flow_keys[6], 14, hidden_dim
+        )
+        parameters["structural_flow_geometry_attention"] = _linear(
+            flow_keys[7], 7, 1
+        )
+    if equivariant_coordinate_layers:
+        equivariant_keys = jax.random.split(
+            jax.random.fold_in(key, 2203), 6 * equivariant_coordinate_layers
+        )
+        parameters["equivariant_coordinate_blocks"] = []
+        for index in range(equivariant_coordinate_layers):
+            block_keys = equivariant_keys[6 * index : 6 * (index + 1)]
+            # Edge tensors scale as K x L x L x width.  Keep their irrep-0
+            # width equal to the compact pair encoder rather than the much
+            # wider node state; only aggregated messages are lifted back to
+            # hidden_dim.
+            coordinate = _linear(
+                block_keys[4], pair_cnn_channels, backbone_atoms
+            )
+            coordinate["weight"] *= 1e-3
+            parameters["equivariant_coordinate_blocks"].append({
+                "source": _linear(block_keys[0], hidden_dim, pair_cnn_channels),
+                "target": _linear(block_keys[1], hidden_dim, pair_cnn_channels),
+                "pair": _linear(
+                    block_keys[2], pair_cnn_channels, pair_cnn_channels
+                ),
+                "radial": _linear(block_keys[3], 3, pair_cnn_channels),
+                "coordinate": coordinate,
+                "node": _linear(block_keys[5], pair_cnn_channels, hidden_dim),
+            })
     return parameters
 
 
@@ -377,6 +521,47 @@ def _pair_context(
         fused = fused + jnp.tanh(parameters["pair_rich_scale"]) * jax.nn.gelu(
             _apply_linear(parameters["pair_rich_fuse"], rich)
         )
+    floor = jnp.finfo(fused.dtype).min
+    for block in parameters.get("pair_context_blocks", ()):
+        node = jax.nn.gelu(_apply_linear(block["node"], fused))
+        pair_value = jax.nn.gelu(_apply_linear(block["pair"], values))
+        logits = (
+            _apply_linear(block["source_attention"], node)[:, :, None, :]
+            + _apply_linear(block["target_attention"], node)[:, None, :, :]
+            + _apply_linear(block["pair_attention"], values)
+        )
+        outgoing_weights = jnp.where(
+            pair_valid[..., None],
+            jax.nn.softmax(
+                jnp.where(pair_valid[..., None], logits, floor), axis=2
+            ),
+            0,
+        )
+        incoming_logits = jnp.swapaxes(logits, 1, 2)
+        incoming_valid = jnp.swapaxes(pair_valid, 1, 2)
+        incoming_weights = jnp.where(
+            incoming_valid[..., None],
+            jax.nn.softmax(
+                jnp.where(incoming_valid[..., None], incoming_logits, floor),
+                axis=2,
+            ),
+            0,
+        )
+        outgoing_value = node[:, None, :, :] + pair_value
+        incoming_value = node[:, None, :, :] + jnp.swapaxes(pair_value, 1, 2)
+        outgoing = jnp.einsum(
+            "bijh,bijc->bihc", outgoing_weights, outgoing_value
+        )
+        incoming = jnp.einsum(
+            "bijh,bijc->bihc", incoming_weights, incoming_value
+        )
+        messages = jnp.concatenate((outgoing, incoming), axis=2).reshape(
+            fused.shape[:2] + (-1,)
+        )
+        update = jax.nn.gelu(_apply_linear(block["up"], messages))
+        gate = jax.nn.sigmoid(_apply_linear(block["gate"], fused))
+        fused = fused + jnp.tanh(block["scale"]) * gate * update
+        fused = jnp.where(mask[..., None], fused, 0)
     return jnp.where(mask[..., None], fused, 0), values, pair_valid
 
 
@@ -409,8 +594,61 @@ def _stochastic_pair_weights(
     return weighted / normalizer
 
 
+def _joint_coordinate_field(
+    parameters, transported_masks, pair_features, pair_valid, residue_mask, layers
+):
+    """Build one correlated continuous latent field from one OTD draw.
+
+    ``transported_masks`` is a relaxed OTD realization for the whole protein,
+    not newly sampled noise.  Pair messages and the protein mean therefore
+    preserve the identity of a realization while spreading it across every
+    residue that contributes to the coordinate sample.
+    """
+    code = jnp.tanh(
+        _apply_linear(parameters["joint_coordinate_down"], transported_masks)
+    )
+    logits = _apply_linear(
+        parameters["joint_coordinate_attention"], pair_features
+    )[..., 0]
+    floor = jnp.finfo(logits.dtype).min
+    outgoing_weights = jnp.where(
+        pair_valid,
+        jax.nn.softmax(jnp.where(pair_valid, logits, floor), axis=-1),
+        0,
+    )
+    incoming_weights = jnp.where(
+        pair_valid,
+        jax.nn.softmax(jnp.where(pair_valid, logits, floor), axis=-2),
+        0,
+    )
+    pair_gate = 1.0 + jnp.tanh(
+        _apply_linear(parameters["joint_coordinate_value"], pair_features)
+    )
+    scale = jnp.tanh(parameters["joint_coordinate_scale"])
+    support = residue_mask[..., None]
+    count = jnp.maximum(residue_mask.sum(axis=1, keepdims=True), 1)[..., None]
+    for _ in range(layers):
+        outgoing = jnp.einsum(
+            "bij,bijc,bjc->bic", outgoing_weights, pair_gate, code
+        )
+        incoming = jnp.einsum(
+            "bij,bijc,bic->bjc", incoming_weights, pair_gate, code
+        )
+        global_code = jnp.where(support, code, 0).sum(axis=1, keepdims=True) / count
+        global_code = jnp.broadcast_to(global_code, code.shape)
+        update = jax.nn.gelu(
+            _apply_linear(
+                parameters["joint_coordinate_fuse"],
+                jnp.concatenate((code, outgoing, incoming, global_code), axis=-1),
+            )
+        )
+        code = jnp.where(support, code + scale * update, 0)
+    return code
+
+
 def _transport_masks(
-    dropout, key, mask, num_samples, flow_steps, global_dropout_fraction=0.0
+    dropout, key, mask, num_samples, flow_steps, global_dropout_fraction=0.0,
+    *, velocity_context=None,
 ):
     """Transport local masks with an optional protein-shared channel block.
 
@@ -447,6 +685,10 @@ def _transport_masks(
             velocity = jax.vmap(
                 jax.vmap(dropout.velocity, in_axes=(None, 0)), in_axes=(None, 0)
             )(time, current)
+            if velocity_context is not None:
+                # A bounded, state-dependent drift modulates location and spread.
+                shift, slope = jnp.split(velocity_context, 2, axis=-1)
+                velocity = velocity + jnp.tanh(shift) + jnp.tanh(slope) * jnp.tanh(current)
             relaxed = jax.nn.sigmoid(current)
             mask_velocity = relaxed * (1.0 - relaxed) * velocity
             action = 0.5 * step_size * jnp.sum(mask_velocity**2, axis=-1)
@@ -545,6 +787,46 @@ def _rotation_matrix(rotation_vector):
     return identity + sine_scale[..., None, None] * skew + cosine_scale[..., None, None] * (skew @ skew)
 
 
+def _rotation_vector(rotation_matrix, eps=1e-6):
+    """Stable logarithm map from SO(3) to an axis-angle vector."""
+    trace = jnp.trace(rotation_matrix, axis1=-2, axis2=-1)
+    cosine = jnp.clip((trace - 1.0) * 0.5, -1.0 + eps, 1.0 - eps)
+    angle = jnp.arccos(cosine)
+    vee = jnp.stack(
+        (
+            rotation_matrix[..., 2, 1] - rotation_matrix[..., 1, 2],
+            rotation_matrix[..., 0, 2] - rotation_matrix[..., 2, 0],
+            rotation_matrix[..., 1, 0] - rotation_matrix[..., 0, 1],
+        ),
+        axis=-1,
+    )
+    scale = angle / jnp.maximum(2.0 * jnp.sin(angle), eps)
+    small = 0.5 * vee
+    return jnp.where((angle < 1e-3)[..., None], small, scale[..., None] * vee)
+
+
+def _target_rigid_components(reference, target, atom_mask):
+    """Express the target backbone as local-frame SE(3) components."""
+    reference_frames, reference_valid = backbone_frames(
+        reference, atom_mask, 1e-8, jnp
+    )
+    target_frames, target_valid = backbone_frames(target, atom_mask, 1e-8, jnp)
+    valid = reference_valid & target_valid
+    identity = jnp.broadcast_to(
+        jnp.eye(3, dtype=reference.dtype), reference_frames.shape
+    )
+    reference_frames = jnp.where(valid[..., None, None], reference_frames, identity)
+    target_frames = jnp.where(valid[..., None, None], target_frames, identity)
+    local_rotation = jnp.swapaxes(reference_frames, -1, -2) @ target_frames
+    rotation = _rotation_vector(local_rotation)
+    global_translation = target[..., 1, :] - reference[..., 1, :]
+    translation = jnp.einsum(
+        "blij,blj->bli", jnp.swapaxes(reference_frames, -1, -2), global_translation
+    )
+    components = jnp.concatenate((translation, rotation), axis=-1)
+    return jnp.where(valid[..., None], components, 0), valid
+
+
 def _sample_fields(
     parameters,
     batch,
@@ -564,6 +846,13 @@ def _sample_fields(
     pair_mask_probability=0.5,
     pair_mask_temperature=1.0,
     pair_masked_convolution=False,
+    joint_coordinate_latent_dim=0,
+    joint_coordinate_layers=2,
+    joint_coordinate_initial_scale=0.05,
+    structural_flow_steps=0,
+    structural_flow_base_scale=0.1,
+    equivariant_coordinate_layers=0,
+    return_flow_loss=False,
 ):
     """Sample uncentred residual fields and coordinates, shaped [B,K,L,3]."""
     mask = batch["mask"]
@@ -593,7 +882,7 @@ def _sample_fields(
         probability=dropout_probability,
         temperature=dropout_temperature,
     )
-    mask_key, mode_key, pair_mask_key = jax.random.split(key, 3)
+    mask_key, mode_key, pair_mask_key, flow_key = jax.random.split(key, 4)
     neuron_masks, kinetic_action = _transport_masks(
         dropout, mask_key, mask, num_samples, flow_steps, global_dropout_fraction
     )
@@ -619,7 +908,7 @@ def _sample_fields(
     reference = batch.get("backbone_pred", batch["x_pred"][:, :, None, :])
     if reference.shape[-2] == 4:
         atom_mask = batch.get(
-            "backbone_atom_mask",
+            "backbone_pred_atom_mask",
             jnp.broadcast_to(mask[..., None], reference.shape[:-1]),
         )
         frames, valid_frames = backbone_frames(reference, atom_mask, 1e-8, jnp)
@@ -628,12 +917,181 @@ def _sample_fields(
     else:
         frames = _local_frames(batch["x_pred"], mask)
 
-    def decode(sample_masks, sample_modes, sample_pair_weights):
+    if structural_flow_steps and return_flow_loss:
+        if reference.shape[-2] != 4 or "backbone_true" not in batch:
+            raise ValueError("structural flow matching requires true N-CA-C-O backbones")
+        target_components, flow_valid = _target_rigid_components(
+            reference, batch["backbone_true"], atom_mask
+        )
+        flow_times = jax.random.uniform(
+            flow_key, (mask.shape[0], num_samples), minval=0.0, maxval=1.0
+        )
+    else:
+        target_components = jnp.zeros(mask.shape + (6,), dtype=reference.dtype)
+        flow_valid = mask
+        flow_times = jnp.zeros((mask.shape[0], num_samples), dtype=reference.dtype)
+
+    def decode(sample_masks, sample_modes, sample_pair_weights, sample_time):
         values = context
+        joint_field = (
+            _joint_coordinate_field(
+                parameters,
+                sample_masks,
+                pair_features,
+                pair_valid,
+                mask,
+                joint_coordinate_layers,
+            )
+            if joint_coordinate_latent_dim else None
+        )
+        layer_masks = jnp.split(sample_masks, len(parameters["decoder_mlp"]), axis=-1)
+
+        def flow_velocity(state, time):
+            time = jnp.asarray(time, dtype=state.dtype)
+            time_features = jnp.stack(
+                (
+                    time,
+                    time**2,
+                    jnp.sin(jnp.pi * time),
+                    jnp.cos(jnp.pi * time),
+                ),
+                axis=-1,
+            )
+            local_rotation = _rotation_matrix(state[..., 3:])
+            current_frames = frames @ local_rotation
+            global_translation = jnp.einsum(
+                "blij,blj->bli", frames, state[..., :3]
+            )
+            current_centres = reference[..., 1, :] + global_translation
+            pair_displacement = (
+                current_centres[:, None, :, :] - current_centres[:, :, None, :]
+            )
+            local_displacement = jnp.einsum(
+                "birc,bijc->bijr",
+                jnp.swapaxes(current_frames, -1, -2),
+                pair_displacement,
+            )
+            relative_rotation = jnp.einsum(
+                "birc,bjcs->bijrs",
+                jnp.swapaxes(current_frames, -1, -2),
+                current_frames,
+            )
+            relative_rotation = _rotation_vector(relative_rotation)
+            distance = jnp.sqrt(
+                jnp.sum(local_displacement**2, axis=-1, keepdims=True) + 1e-8
+            )
+            geometry = jnp.concatenate(
+                (local_displacement, distance, relative_rotation), axis=-1
+            )
+            flow_pair_logits = _apply_linear(
+                parameters["joint_coordinate_attention"], pair_features
+            )[..., 0] + _apply_linear(
+                parameters["structural_flow_geometry_attention"], geometry
+            )[..., 0]
+            flow_floor = jnp.finfo(flow_pair_logits.dtype).min
+            flow_outgoing_weights = jnp.where(
+                pair_valid,
+                jax.nn.softmax(
+                    jnp.where(pair_valid, flow_pair_logits, flow_floor), axis=-1
+                ),
+                0,
+            )
+            flow_incoming_weights = jnp.where(
+                pair_valid,
+                jax.nn.softmax(
+                    jnp.where(pair_valid, flow_pair_logits, flow_floor), axis=-2
+                ),
+                0,
+            )
+            state_code = jnp.tanh(_apply_linear(
+                parameters["structural_flow_pair_down"], state
+            ))
+            state_outgoing = jnp.einsum(
+                "bij,bjc->bic", flow_outgoing_weights, state_code,
+            )
+            state_incoming = jnp.einsum(
+                "bij,bic->bjc", flow_incoming_weights, state_code,
+            )
+            geometry_outgoing = jnp.einsum(
+                "bij,bijc->bic", flow_outgoing_weights, geometry
+            )
+            geometry_incoming = jnp.einsum(
+                "bij,bijc->bjc", flow_incoming_weights, geometry
+            )
+            state_message = _apply_linear(
+                parameters["structural_flow_pair_up"],
+                jnp.concatenate((state_outgoing, state_incoming), axis=-1),
+            ) + _apply_linear(
+                parameters["structural_flow_geometry"],
+                jnp.concatenate(
+                    (geometry_outgoing, geometry_incoming), axis=-1
+                ),
+            )
+            flow_values = context + state_message + _apply_linear(
+                parameters["structural_flow_state"], state
+            ) + _apply_linear(
+                parameters["structural_flow_time"], time_features
+            )[:, None, :]
+            for layer_index, (layer, layer_mask) in enumerate(zip(
+                parameters["decoder_mlp"], layer_masks
+            )):
+                flow_values = flow_values + jnp.tanh(
+                    parameters["joint_coordinate_scale"]
+                ) * _apply_linear(
+                    parameters["joint_coordinate_up"][layer_index], joint_field
+                )
+                flow_values = jax.nn.gelu(
+                    _apply_linear(layer, flow_values)
+                ) * layer_mask
+                flow_values = jnp.where(mask[..., None], flow_values, 0)
+            return jnp.where(
+                mask[..., None],
+                _apply_linear(parameters["structural_flow_velocity"], flow_values),
+                0,
+            )
+
+        flow_loss = jnp.zeros((mask.shape[0],), dtype=context.dtype)
+        if structural_flow_steps:
+            state = _apply_linear(parameters["structural_flow_base"], joint_field)
+            state = jnp.where(mask[..., None], state, 0)
+            if return_flow_loss:
+                interpolation = (
+                    (1.0 - sample_time[:, None, None]) * jax.lax.stop_gradient(state)
+                    + sample_time[:, None, None] * target_components
+                )
+                target_velocity = target_components - jax.lax.stop_gradient(state)
+                predicted_velocity = flow_velocity(interpolation, sample_time)
+                squared = jnp.mean(
+                    (predicted_velocity - target_velocity) ** 2, axis=-1
+                )
+                flow_loss = (
+                    jnp.where(flow_valid, squared, 0).sum(axis=1)
+                    / jnp.maximum(flow_valid.sum(axis=1), 1)
+                )
+            step_size = 1.0 / structural_flow_steps
+            for step_index in range(structural_flow_steps):
+                time = jnp.full(
+                    (mask.shape[0],), (step_index + 0.5) * step_size,
+                    dtype=state.dtype,
+                )
+                state = state + step_size * flow_velocity(state, time)
+                state = jnp.where(mask[..., None], state, 0)
+            components = state
+        else:
+            components = None
+
+        if components is None:
+            values = context
         for layer_index, (layer, layer_mask) in enumerate(zip(
             parameters["decoder_mlp"],
-            jnp.split(sample_masks, len(parameters["decoder_mlp"]), axis=-1),
+            layer_masks,
         )):
+            if joint_field is not None:
+                values = values + jnp.tanh(
+                    parameters["joint_coordinate_scale"]
+                ) * _apply_linear(
+                    parameters["joint_coordinate_up"][layer_index], joint_field
+                )
             values = jax.nn.gelu(_apply_linear(layer, values)) * layer_mask
             if pair_weights is not None:
                 weights = (
@@ -777,8 +1235,54 @@ def _sample_fields(
                 parameters["pair_stochastic_scale"]
             ) * message
             values = jnp.where(mask[..., None], values, 0)
-        components = _apply_linear(parameters["output"], values)
-        if shared_mode_rank:
+        if equivariant_coordinate_layers:
+            coordinates = reference
+            reference_ca = reference[..., 1, :]
+            reference_delta = reference_ca[:, None] - reference_ca[:, :, None]
+            reference_distance = jnp.sqrt(
+                jnp.sum(reference_delta**2, axis=-1) + 1e-8
+            )
+            residue_index = jnp.arange(mask.shape[1])
+            covalent = jnp.abs(residue_index[:, None] - residue_index[None, :]) <= 1
+            graph_valid = pair_valid & (
+                covalent[None] | (reference_distance <= 15.0)
+            )
+            graph_valid = graph_valid & ~jnp.eye(
+                mask.shape[1], dtype=bool
+            )[None]
+            degree = jnp.maximum(graph_valid.sum(axis=-1, keepdims=True), 1)
+            for block in parameters["equivariant_coordinate_blocks"]:
+                ca = coordinates[..., 1, :]
+                displacement = ca[:, None] - ca[:, :, None]
+                distance = jnp.sqrt(
+                    jnp.sum(displacement**2, axis=-1, keepdims=True) + 1e-8
+                )
+                direction = displacement / distance
+                radial = jnp.concatenate(
+                    (distance / 10.0, jnp.exp(-distance / 10.0), 1.0 / (1.0 + distance)),
+                    axis=-1,
+                )
+                edge = jax.nn.gelu(
+                    _apply_linear(block["target"], values)[:, :, None]
+                    + _apply_linear(block["source"], values)[:, None]
+                    + _apply_linear(block["pair"], pair_features)
+                    + _apply_linear(block["radial"], radial)
+                )
+                edge = jnp.where(graph_valid[..., None], edge, 0)
+                coefficients = _apply_linear(block["coordinate"], edge)
+                coefficients = jnp.where(graph_valid[..., None], coefficients, 0)
+                update = jnp.einsum(
+                    "bija,bijc->biac", coefficients, direction
+                ) / degree[..., None]
+                coordinates = coordinates + update / equivariant_coordinate_layers
+                message = edge.sum(axis=2) / degree
+                values = values + jax.nn.gelu(_apply_linear(block["node"], message))
+                values = jnp.where(mask[..., None], values, 0)
+            residual = coordinates - reference
+            return jnp.where(atom_mask[..., None], residual, 0), flow_loss
+        if components is None:
+            components = _apply_linear(parameters["output"], values)
+        if shared_mode_rank and not structural_flow_steps:
             mode_components = _apply_linear(
                 parameters["shared_mode_output"], context
             ).reshape(context.shape[:-1] + (shared_mode_rank, components.shape[-1]))
@@ -797,29 +1301,33 @@ def _sample_fields(
         else:
             local = components.reshape(components.shape[:-1] + (1, 3))
             residual = jnp.einsum("blij,blaj->blai", frames, local)
-        return jnp.where(mask[..., None, None], residual, 0)
+        return jnp.where(mask[..., None, None], residual, 0), flow_loss
 
     if sample_pair_weights is None:
         sample_pair_weights = jnp.zeros(
             (mask.shape[0], num_samples, mask.shape[1], mask.shape[1])
         )
-    residuals = jax.vmap(decode, in_axes=(1, 1, 1), out_axes=1)(
-        neuron_masks, shared_modes, sample_pair_weights
+    residuals, flow_losses = jax.vmap(decode, in_axes=(1, 1, 1, 1), out_axes=1)(
+        neuron_masks, shared_modes, sample_pair_weights, flow_times
     )
     coordinates = reference[:, None] + residuals
-    return residuals, coordinates, kinetic_action
+    result = (residuals, coordinates, kinetic_action)
+    return result + (flow_losses.mean(),) if return_flow_loss else result
 
 
 def sample_residuals(parameters, batch, key, **kwargs):
     """Backward-compatible C-alpha samples shaped [B,K,L,3]."""
-    residuals, coordinates, kinetic = _sample_fields(parameters, batch, key, **kwargs)
+    result = _sample_fields(parameters, batch, key, **kwargs)
+    residuals, coordinates, kinetic = result[:3]
     atom_index = 1 if residuals.shape[-2] == 4 else 0
-    return residuals[..., atom_index, :], coordinates[..., atom_index, :], kinetic
+    projected = (residuals[..., atom_index, :], coordinates[..., atom_index, :], kinetic)
+    return projected + result[3:]
 
 
 def sample_backbone_residuals(parameters, batch, key, **kwargs):
     """Sample N-CA-C-O residuals and coordinates shaped [B,K,L,4,3]."""
-    residuals, coordinates, kinetic = _sample_fields(parameters, batch, key, **kwargs)
+    result = _sample_fields(parameters, batch, key, **kwargs)
+    residuals, coordinates, kinetic = result[:3]
     if residuals.shape[-2] != 4:
         raise ValueError("checkpoint does not have an N-CA-C-O output head")
-    return residuals, coordinates, kinetic
+    return (residuals, coordinates, kinetic) + result[3:]

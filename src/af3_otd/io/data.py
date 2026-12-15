@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
@@ -138,30 +139,44 @@ def align_backbone(moving, moving_ca, reference_ca):
     return (moving - moving_center) @ rotation + reference_center
 
 
-def aligned_backbone_mask(row, true_indices, pred_indices):
-    """Consecutive aligned C-alpha links, excluding gaps/numbering breaks."""
+def numbered_links(path, chain_name, indices):
+    """Sequence adjacency from one structure, without experimental pairing."""
+    chain = gemmi.read_structure(str(path))[0][chain_name]
+    residues = [
+        r for r in chain.get_polymer() if r.find_atom("CA", "*") is not None
+    ]
+    identifiers = [(r.seqid.num, r.seqid.icode.strip()) for r in residues]
+    links = []
+    for left, right in zip(indices[:-1], indices[1:]):
+        left_num, left_code = identifiers[left]
+        right_num, right_code = identifiers[right]
+        inserted = (
+            right_num == left_num
+            and bool(right_code)
+            and ord(right_code) == (ord(left_code) + 1 if left_code else ord("A"))
+        )
+        links.append(right == left + 1 and (right_num == left_num + 1 or inserted))
+    return np.asarray(links, dtype=bool)
 
-    def numbered_links(path, chain_name, indices):
-        chain = gemmi.read_structure(str(path))[0][chain_name]
-        residues = [
-            r for r in chain.get_polymer() if r.find_atom("CA", "*") is not None
-        ]
-        identifiers = [(r.seqid.num, r.seqid.icode.strip()) for r in residues]
-        links = []
-        for left, right in zip(indices[:-1], indices[1:]):
-            left_num, left_code = identifiers[left]
-            right_num, right_code = identifiers[right]
-            inserted = (
-                right_num == left_num
-                and bool(right_code)
-                and ord(right_code) == (ord(left_code) + 1 if left_code else ord("A"))
-            )
-            links.append(right == left + 1 and (right_num == left_num + 1 or inserted))
-        return np.asarray(links, dtype=bool)
+
+def aligned_backbone_mask(row, true_indices, pred_indices):
+    """Consecutive aligned links in both prediction and experiment."""
 
     return numbered_links(
         row["prediction_cif"], row.get("pred_chain", "A"), pred_indices
     ) & numbered_links(row["target_cif"], row["target_chain"], true_indices)
+
+
+def continuous_backbone_links(backbone, atom_mask, links):
+    """Reject numbered neighbours separated by a non-physical chain break."""
+    links = np.asarray(links, dtype=bool).copy()
+    atom_mask = np.asarray(atom_mask, dtype=bool)
+    backbone = np.asarray(backbone)
+    cn_valid = atom_mask[:-1, 2] & atom_mask[1:, 0]
+    ca_valid = atom_mask[:-1, 1] & atom_mask[1:, 1]
+    cn = np.linalg.norm(backbone[:-1, 2] - backbone[1:, 0], axis=-1)
+    ca = np.linalg.norm(backbone[:-1, 1] - backbone[1:, 1], axis=-1)
+    return links & (~cn_valid | (cn <= 2.5)) & (~ca_valid | (ca <= 6.0))
 
 
 def _pad(array: np.ndarray, length: int, pad_to: int, value: float = 0) -> np.ndarray:
@@ -245,6 +260,11 @@ def _load_aligned_row(
         [AA_INDEX.get(pred_sequence[index], UNKNOWN_AA) for index in pred_indices],
         dtype=np.int32,
     )
+    backbone_mask = continuous_backbone_links(
+        backbone_true,
+        backbone_atom_mask,
+        aligned_backbone_mask(row, true_indices, pred_indices),
+    )
     return {
         "single": single,
         "pair": pair,
@@ -254,10 +274,15 @@ def _load_aligned_row(
         "x_true": x_true,
         "residual": residual,
         "backbone_pred": backbone_pred,
+        "backbone_pred_atom_mask": pred_atom_mask[pred_indices],
+        "backbone_pred_links": continuous_backbone_links(
+            backbone_pred, pred_atom_mask[pred_indices],
+            numbered_links(row["prediction_cif"], row.get("pred_chain", "A"), pred_indices),
+        ),
         "backbone_true": backbone_true,
         "backbone_residual": backbone_residual,
         "backbone_atom_mask": backbone_atom_mask,
-        "backbone_mask": aligned_backbone_mask(row, true_indices, pred_indices),
+        "backbone_mask": backbone_mask,
         "length": length,
     }
 
@@ -289,9 +314,15 @@ def load_row(
     *,
     include_pair_features=True,
     include_confidence_features=False,
+    cache=True,
 ) -> dict[str, np.ndarray | int]:
-    """Return one aligned, fixed-shape example, cached compactly in RAM."""
-    compact = _cached_aligned_row(
+    """Return one aligned, fixed-shape example.
+
+    ``cache=False`` is intended for long-running training jobs: pair features
+    are large enough that retaining an entire epoch can exhaust host memory.
+    """
+    loader = _cached_aligned_row if cache else _load_aligned_row
+    compact = loader(
         row,
         include_pair_features=include_pair_features,
         include_confidence_features=include_confidence_features,
@@ -308,6 +339,8 @@ def load_row(
         "x_true": _pad(compact["x_true"], length, pad_to),
         "residual": _pad(compact["residual"], length, pad_to),
         "backbone_pred": _pad(compact["backbone_pred"], length, pad_to),
+        "backbone_pred_atom_mask": _pad(compact["backbone_pred_atom_mask"], length, pad_to),
+        "backbone_pred_links": _pad(compact["backbone_pred_links"], length - 1, pad_to - 1),
         "backbone_true": _pad(compact["backbone_true"], length, pad_to),
         "backbone_residual": _pad(compact["backbone_residual"], length, pad_to),
         "backbone_atom_mask": _pad(compact["backbone_atom_mask"], length, pad_to),
@@ -323,17 +356,20 @@ def read_manifest(path: str | Path) -> list[dict[str, str]]:
 
 
 class RichProteinLoader:
-    """Load cached proteins with one-example lookahead and Rich progress."""
+    """Load proteins concurrently with a bounded, ordered prefetch window."""
 
     def __init__(
         self,
         rows,
-        pad_to: int,
+        pad_to: int | tuple[int, ...],
         progress: Progress,
         task_id,
         *,
         include_pair_features=True,
         include_confidence_features=False,
+        max_workers=2,
+        prefetch=2,
+        cache=False,
     ):
         self.rows = rows
         self.include_pair_features = include_pair_features
@@ -341,61 +377,71 @@ class RichProteinLoader:
         self.pad_to = pad_to
         self.progress = progress
         self.task_ids = (task_id,) if isinstance(task_id, int) else tuple(task_id)
+        if max_workers < 0:
+            raise ValueError("max_workers must be non-negative")
+        if prefetch < 1:
+            raise ValueError("prefetch must be at least 1")
+        self.max_workers = min(max_workers, prefetch)
+        self.prefetch = prefetch
+        self.cache = cache
+
+    def _load(self, metadata):
+        pad_to = self.pad_to
+        if not isinstance(pad_to, int):
+            length = len(metadata.get("sequence", ""))
+            pad_to = next(
+                (size for size in pad_to if size >= length),
+                max(pad_to),
+            )
+        return load_row(
+            metadata,
+            pad_to,
+            include_pair_features=self.include_pair_features,
+            include_confidence_features=self.include_confidence_features,
+            cache=self.cache,
+        )
 
     def __iter__(self):
         rows = iter(self.rows)
+        if self.max_workers == 0:
+            for metadata in rows:
+                protein_id = metadata["protein_id"]
+                for task_id in self.task_ids:
+                    self.progress.update(task_id, protein=protein_id)
+                try:
+                    yield metadata, self._load(metadata)
+                except Exception as error:
+                    self.progress.console.print(f"skip {protein_id}: {error}")
+                finally:
+                    for task_id in self.task_ids:
+                        self.progress.advance(task_id)
+            return
         with ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="protein-loader"
+            max_workers=self.max_workers, thread_name_prefix="protein-loader"
         ) as pool:
-            try:
-                metadata = next(rows)
-            except StopIteration:
-                return
-            future = pool.submit(
-                load_row,
-                metadata,
-                self.pad_to,
-                include_pair_features=self.include_pair_features,
-                include_confidence_features=self.include_confidence_features,
-            )
-            while True:
+            pending = deque()
+
+            def fill():
+                while len(pending) < self.prefetch:
+                    try:
+                        metadata = next(rows)
+                    except StopIteration:
+                        break
+                    pending.append((metadata, pool.submit(self._load, metadata)))
+
+            fill()
+            while pending:
+                metadata, future = pending.popleft()
                 protein_id = metadata["protein_id"]
                 for task_id in self.task_ids:
                     self.progress.update(task_id, protein=protein_id)
                 try:
                     item = future.result()
-                    try:
-                        next_metadata = next(rows)
-                    except StopIteration:
-                        next_metadata = None
-                        next_future = None
-                    else:
-                        next_future = pool.submit(
-                            load_row,
-                            next_metadata,
-                            self.pad_to,
-                            include_pair_features=self.include_pair_features,
-                            include_confidence_features=self.include_confidence_features,
-                        )
+                    fill()
                     yield metadata, item
                 except Exception as error:
                     self.progress.console.print(f"skip {protein_id}: {error}")
-                    try:
-                        next_metadata = next(rows)
-                    except StopIteration:
-                        next_metadata = None
-                        next_future = None
-                    else:
-                        next_future = pool.submit(
-                            load_row,
-                            next_metadata,
-                            self.pad_to,
-                            include_pair_features=self.include_pair_features,
-                            include_confidence_features=self.include_confidence_features,
-                        )
+                    fill()
                 finally:
                     for task_id in self.task_ids:
                         self.progress.advance(task_id)
-                if next_metadata is None:
-                    break
-                metadata, future = next_metadata, next_future
