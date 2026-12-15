@@ -3,22 +3,130 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>OTD Structure Report</title>
-    <script>window.MathJax = {tex: {inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']]}, svg: {fontCache: 'global'}};</script>
-    <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
+    <link rel="icon" type="image/png" href="/icon-mark.png">
+    <title>Uncertainty quantification on AF3 predictions</title>
   </head>
   <body>
     <main class="page">
-      <header class="masthead"><a class="wordmark" href="#top"><img class="brand-icon" src="/icon-mark.png" alt=""><span>OTD / AF3</span></a><span>STRUCTURE AND UNCERTAINTY EXPLORER</span></header>
-      <section class="intro" id="top">
-        <p class="kicker">AlphaFold 3 / Structural uncertainty</p>
-        <h1>Beyond a single AF3 structure</h1>
-        <p class="lede">AlphaFold 3 provides a highly informative structural prediction together with confidence estimates such as pLDDT and PAE. Its output is nevertheless centred on a single predicted structure, while many downstream questions require a distribution: which regions may move together, where alternative conformations remain plausible, and whether uncertainty increases where the prediction is wrong.</p>
-        <p class="lede">We use the AF3 structure and its internal representations as the condition for Optimal Transport Dropout. The model learns structured backbone perturbations around that prediction, turning one AF3 result into a calibrated ensemble without discarding the geometric information already captured by AlphaFold.</p>
+      <header class="masthead"><a class="wordmark" href="#home"><img class="brand-icon" src="/icon-mark.png" alt=""><span>OTD / AF3</span></a><span>STRUCTURE AND UNCERTAINTY EXPLORER</span></header>
+      <aside class="output-notice" id="demo-notice" hidden>
+        <strong>Research demo · Confidence 0.20 · Validation epoch 30</strong>
+        <p>Statistics cover 128 validation proteins. Explore 7HTO, 7IBR, 7ZPE and 8RS7 in 3D.</p>
+        <p>AlphaFold 3 outputs and adaptations are subject to the <a href="%BASE_URL%OUTPUT_TERMS_OF_USE.md">AlphaFold 3 Output Terms of Use</a>
+        and <a href="%BASE_URL%Legally%20Binding%20Terms%20of%20Use.txt">binding notice</a>.
+        We extract backbone coordinates, compute confidence metrics and display OTD ensemble means.
+        See <a href="https://www.nature.com/articles/s41586-024-07487-w">Abramson et al., Nature (2024)</a>.</p>
+      </aside>
+      <section class="intro workspace-panel" id="panel-home" role="tabpanel" aria-labelledby="tab-home" tabindex="0">
+        <p class="kicker">Optimal Transport Dropout / AlphaFold 3</p>
+        <h1>Uncertainty quantification on AlphaFold 3 predictions</h1>
+        <p class="lede">Amino acids are the building blocks of proteins. Each has a central carbon atom called the <strong>alpha carbon (C<sub>α</sub>)</strong> because it sits directly next to the carbon of the carboxyl group.</p>
+        <h2 class="guide-heading">Four bonds around C<sub>α</sub></h2>
+        <p class="lede">The alpha carbon bonds to an amino group, a carboxyl group, a hydrogen atom and a side chain called <strong class="side-chain">R</strong>.</p>
+        <figure class="amino-guide">
+          <svg viewBox="0 0 340 190" role="img" aria-labelledby="amino-guide-title">
+            <title id="amino-guide-title">A free amino acid in its neutral form. The alpha carbon bonds to an amino group, a carboxyl group, a hydrogen atom and a side chain R.</title>
+            <g stroke="currentColor" stroke-width="1.7" fill="none">
+              <path d="M56 96H91 M115 96H179 M100 81V49 M106 81V49 M197 79V54 M197 113V137"/>
+              <path d="M215 96H276" stroke="royalblue"/>
+            </g>
+            <g text-anchor="middle" fill="currentColor" font-size="21">
+              <text x="36" y="103">HO</text><text x="103" y="103">C</text><text x="103" y="42">O</text>
+              <text x="197" y="46">NH₂</text><text x="197" y="103" font-weight="700">C<tspan dy="4" font-size="12">α</tspan></text>
+              <text x="197" y="158">H</text><text x="293" y="103" fill="royalblue">R</text>
+              <g font-size="13">
+                <text x="70" y="126">Carboxyl group</text><text x="197" y="17">Amino group</text>
+                <text x="197" y="180">Hydrogen</text><text x="293" y="126" fill="royalblue">Side chain</text>
+              </g>
+            </g>
+          </svg>
+          <figcaption>Generic structure of a free amino acid in its neutral form.</figcaption>
+        </figure>
+        <p class="lede">The side chain identifies the amino acid. In glycine, R is a second hydrogen atom. In alanine, it is a methyl group (CH₃).</p>
+        <h2 class="guide-heading">From amino acids to a folded protein</h2>
+        <p class="lede">Peptide bonds link amino acids into a chain. Each amino acid in the chain is called a <strong>residue</strong>. Following the C<sub>α</sub> atoms in sequence traces the path of the protein as it folds in three dimensions. The sequence and interactions of the residues help determine the shape of the protein, how it moves and what it does in a cell.</p>
+        <p class="lede">Predicting that shape from a sequence is difficult because a chain can adopt an <a href="https://www.nature.com/articles/s41586-024-07487-w">enormous number of conformations</a>. AlphaFold 3 uses learned relationships between molecular structure, sequence and evolutionary information to predict atomic coordinates, together with confidence estimates such as pLDDT and pAE.</p>
+        <section class="fold" aria-label="Interactive ubiquitin structure">
+          <div class="section-head">
+            <div><p class="kicker">AlphaFold 3 · 76 residues</p><h2>Ubiquitin</h2></div>
+            <button type="button" id="fold-reset">Reset view</button>
+          </div>
+          <p>Pick a residue in the sequence or on the protein. Drag to rotate and scroll to zoom.</p>
+          <div id="sequence" role="group" aria-label="Ubiquitin residues"></div>
+          <div class="fold-stage">
+            <div id="fold" aria-label="Ubiquitin in royal blue"></div>
+            <span id="fold-status" role="status">Loading 3D structure…</span>
+          </div>
+          <div class="amino">
+            <div aria-live="polite">
+              <p class="kicker" id="residue-label"></p>
+              <h3 id="amino-name"></h3>
+              <p id="amino-detail"><span id="amino-code"></span> · C<sub>α</sub> pLDDT <span id="amino-score"></span></p>
+              <button type="button" id="fold-focus">Zoom to residue</button>
+            </div>
+            <figure>
+              <img id="amino-formula" alt="">
+              <figcaption>Free amino acid · neutral form · <strong>side chain in royal blue</strong></figcaption>
+            </figure>
+          </div>
+        </section>
+        <p class="lede"><a href="https://arxiv.org/abs/2609.33377">Optimal Transport Dropout</a> builds on this prediction. Conditioned on the AF3 structure and its internal representations, it learns structured backbone corrections and generates an ensemble of possible structures. We study whether the ensemble's uncertainty identifies where AF3 is wrong, and whether it captures how different regions may move together.</p>
+        <section class="definitions">
+          <p class="kicker">Confidence metrics</p>
+          <h2>Where is the prediction reliable?</h2>
+          <p>For a protein with $L$ aligned residues, pLDDT gives one score per residue. pAE gives one error per ordered pair of residues. Both describe the reliability of the same fixed AF3 prediction $X$.</p>
+          <h3>Coordinates and samples</h3>
+          <p>Index residues by $i,j\in\{1,\ldots,L\}$ and backbone atoms by $a\in\{\mathrm N,\mathrm C_\alpha,\mathrm C,\mathrm O\}$. A structure $Z$ stores four 3D positions per residue, in ångströms. A shared mask $M$ marks valid atoms.</p>
+          <div class="equation">$$Z\in\mathbb R^{L\times4\times3},\qquad M\in\{0,1\}^{L\times4}$$</div>
+          <p>Write $z_i=Z_{i,\mathrm C_\alpha,:}\in\mathbb R^3$ for the position of residue $i$’s α-carbon. Let $I=\{i:M_{i,\mathrm C_\alpha}=1\}$. We use $Y$ for the unknown structure and $Y_{\mathrm{exp}}$ for the experimental structure used in evaluation.</p>
+          <p>Given $X$ and the AF3 representations $H$, OTD generates $K$ candidate structures $Y^{(k)}$ from its learned conditional distribution $q_\theta(\cdot\mid X,H)$, where $\theta$ denotes the trained parameters. For any scalar score $g$ of a candidate structure, the ensemble estimates its conditional mean by</p>
+          <div class="equation">$$\mathbb E_{Y\sim q_\theta(\cdot \ \mid \ X,H)}[g(Y)]\;\approx\;\frac1K\sum_{k=1}^{K}g(Y^{(k)}).$$</div>
+          <article>
+            <h3>pLDDT · predicted Local Distance Difference Test</h3>
+            <p>How well does AF3 preserve the distances around residue $i\in I$? Let $d_{ij}(Z)=\lVert z_i-z_j\rVert_2$. For each candidate $Y$, choose neighbours using distances in that candidate, then compare them with the AF3 distances.</p>
+            <div class="equation">$$N_i(Y)=\{j\in I\setminus\{i\}:d_{ij}(Y)&lt;15\,\text{Å}\}$$</div>
+            <div class="equation">$$\Delta_{ij}(X,Y)=|d_{ij}(X)-d_{ij}(Y)|$$</div>
+            <p>For each neighbour, count how many tolerances in $T=\{0.5,1,2,4\}\,\text{Å}$ exceed the distance error. The indicator $\mathbf 1\{A\}$ equals one when $A$ holds and zero otherwise. For example, an error of $0.8\,\text{Å}$ passes three of the four tests.</p>
+            <div class="equation">$$\mathrm{LDDT}_i(X,Y)=
+              \frac1{4\,|N_i(Y)|}{\displaystyle\sum_{j\in N_i(Y)}\sum_{t\in T}\mathbf 1\{\Delta_{ij}(X,Y)&lt;t\}}
+                   $$</div>
+            <p>This fraction lies in $[0,1]$ when $N_i(Y)$ is nonempty. The predicted score is $100\,\mathbb E[\mathrm{LDDT}_i(X,Y)\mid X,H]$. Its OTD estimate is</p>
+            <div class="equation">$$\widehat{\mathrm{pLDDT}}_i=\frac{100}{K}\sum_{k=1}^K\mathrm{LDDT}_i(X,Y^{(k)})\in[0,100].$$</div>
+            <p>Higher scores mean greater local confidence. We compare this estimate with $100\,\mathrm{LDDT}_i(X,Y_{\mathrm{exp}})$ and exclude residues with no neighbours in the experiment or in any sample.</p>
+          </article>
+          <article>
+            <h3>pAE · predicted Aligned Error</h3>
+            <p>After alignment on residue $i$, how far off is residue $j$? Row $i$ supplies the reference frame and column $j$ supplies the measured α-carbon. We evaluate $i\ne j$ with $j\in I$ and a valid, non-collinear $\mathrm N$–$\mathrm C_\alpha$–$\mathrm C$ frame at $i$ in $X$.</p>
+            <p>Let $R_i(Z)\in\mathrm{SO}(3)$ be the rotation whose columns are the three local unit axes at $z_i$. Express the position of $j$ in this frame, then measure the distance between the two local positions.</p>
+            <div class="equation">$$u_{ij}(Z)=R_i(Z)^\top(z_j-z_i)\in\mathbb R^3$$</div>
+            <div class="equation">$$e_{ij}(X,Y)=\lVert u_{ij}(X)-u_{ij}(Y)\rVert_2$$</div>
+            <details>
+              <summary>How the local axes are constructed</summary>
+              <p>Let $v,w\in\mathbb R^3$ be the unit vectors from the α-carbon to $\mathrm N$ and $\mathrm C$, respectively. Write $\nu(b)=b/\lVert b\rVert_2$ for $b\ne0$. The first axis bisects the bond angle. The cross product fixes the orientation of the third axis.</p>
+              <div class="equation">$$r_1=\nu(v+w),\qquad r_2=\nu(w-v)$$</div>
+              <div class="equation">$$R_i(Z)=[\,r_1\;\;r_2\;\;r_1\times r_2\,]$$</div>
+              <p>If a candidate frame is degenerate, the evaluator uses $R_i(X)$ for that frame.</p>
+            </details>
+            <details>
+              <summary>The ideal pAE</summary>
+              <p>The ideal pAE is $\mathbb E[e_{ij}(X,Y)\mid X,H]$. For comparison with AF3, the viewer uses 64 bins of width $h=0.5\,\text{Å}$. Each nonnegative error $e$ is mapped to a bin centre before averaging.</p>
+              <div class="equation">$$B(e)=h\left(\min\left\{63,\left\lfloor e/h\right\rfloor\right\}+\tfrac12\right)$$</div>
+              <div class="equation">$$\widehat{\mathrm{pAE}}_{i\to j}=\frac1K\sum_{k=1}^K B\!\left(e_{ij}(X,Y^{(k)})\right)$$</div>
+              <p>The estimate ranges from $0.25$ to $31.75\,\text{Å}$. We compare it with the unbinned experimental error $e_{ij}(X,Y_{\mathrm{exp}})$. Smaller values indicate greater confidence. Swapping $i$ and $j$ changes the frame, so the matrix need not be symmetric.</p>
+            </details>
+          </article>
+        </section>
+        <section class="reading">
+          <p class="kicker">Further reading</p>
+          <a href="https://www.nature.com/articles/s41586-024-07487-w">Accurate structure prediction of biomolecular interactions with AlphaFold 3 <span>Nature ↗</span></a>
+          <a href="https://arxiv.org/abs/2609.33377">Optimal Transport Dropout for Structured Predictive Uncertainty <span>arXiv ↗</span></a>
+          <a href="https://github.com/google-deepmind/alphafold3/blob/main/docs/output.md">AlphaFold 3 output and confidence scores <span>Google DeepMind ↗</span></a>
+        </section>
       </section>
+      <div id="analysis-workspace" hidden>
 
       <section class="viewer-intro" id="otd-viewer">
-        <div class="section-copy wide-copy"><p class="kicker">Interactive analysis</p><h2>OTD viewer</h2><p>Select a trained model, checkpoint and protein. The panels below connect the stochastic structural ensemble to residue confidence, directional PAE and internal consistency on the held-out set.</p></div>
+        <div class="section-copy wide-copy"><p class="kicker">Explore the experiment</p><h2 id="workspace-title">Dataset</h2><p id="workspace-description">Browse the dataset, inspect the model and explore uncertainty one protein at a time.</p></div>
         <div class="top-pickers">
           <label class="protein-picker"><span>Model</span><select id="model-select" aria-label="Select model"></select></label>
           <label class="protein-picker"><span>Checkpoint</span><select id="checkpoint-select" aria-label="Select checkpoint"></select></label>
@@ -34,92 +142,174 @@
             <span id="refresh-status" role="status" aria-live="polite"></span>
           </div>
         </div>
-        <div class="top-pickers protein-row"><label class="protein-picker"><span>Protein</span><select id="protein-select" aria-label="Select protein"></select></label></div>
+</section>
+      <p class="workspace-status" id="workspace-status" role="status" hidden></p>
+      <div id="workspace">
+      <div class="workspace-panel" id="panel-dataset" role="tabpanel" aria-labelledby="tab-dataset" tabindex="0">
+<section class="section-block statistics-section" id="dataset-statistics">
+        <div class="dataset-method" hidden>
+          <p>We paired experimental structures from the <a href="https://www.rcsb.org/">RCSB Protein Data Bank</a> with AlphaFold 3 predictions and embeddings. We selected entries with one protein entity, no other polymer types, 30–512 standard amino acids and resolution of 3.5 Å or better.</p>
+          <details>
+            <summary>Sampling, release dates and sequence similarity</summary>
+            <p>We grouped entries by their first PDB release date. Training candidates were released through 8 May 2024, validation candidates from 9 May 2024 through 31 December 2025, and test candidates in 2026.</p>
+            <p>We clustered the candidate sequences together with MMseqs2 using 30% minimum sequence identity and 80% minimum coverage of both sequences. We selected at most one entry per cluster, reserving test entries first, then validation, then training.</p>
+            <p>Within each split we shuffled four length groups (30–128, 129–256, 257–384 and 385–512 residues) and sampled them in turn. We checked the longest polymer chain in the first experimental model against the length and residue filters.</p>
+            <p>The library retains all 2,048 training entries. The counts and charts below omit 7XAB and 5R40, which were excluded from training.</p>
+          </details>
+        </div>
+        <div class="dataset-counts" id="dataset-counts"></div>
+        <div class="statistics-grid">
+          <article class="card stat-card"><div class="section-head"><h3><label>Length vs <select id="scatter-metric" aria-label="Vertical axis for sequence length scatter plot"><option value="confidence">AF3 confidence</option><option value="resolution">Resolution</option></select></label></h3><button class="plot-reset" data-reset-chart="dataset-scatter" type="button">Reset</button></div><div id="dataset-scatter" class="chart-plot"></div></article>
+          <article class="card stat-card"><div class="section-head"><h3>Length distribution</h3><button class="plot-reset" data-reset-chart="dataset-histogram" type="button">Reset</button></div><div id="dataset-histogram" class="chart-plot"></div></article>
+          <article class="card stat-card"><div class="section-head"><h3>Sequence length by split</h3><button class="plot-reset" data-reset-chart="dataset-length-violin" type="button">Reset</button></div><div id="dataset-length-violin" class="chart-plot"></div></article>
+          <article class="card stat-card"><div class="section-head"><h3>Resolution by split</h3><button class="plot-reset" data-reset-chart="dataset-resolution-violin" type="button">Reset</button></div><div id="dataset-resolution-violin" class="chart-plot"></div></article>
+        </div>
+        <p class="plot-hint">Scroll or drag to zoom. Select a point or histogram bin to inspect proteins. Select a split above to show or hide it.</p>
       </section>
-
-      <section class="protein-overview card">
+<section class="section-block" id="dataset-browser">
+        <div class="section-copy wide-copy"><p class="kicker">Protein library</p><h2>Explore the dataset in 3D</h2><p>Browse AF3 backbone structures across the training, validation and test splits. Choose an evaluated protein to continue into its OTD analysis.</p></div>
+        <div class="dataset-browser-grid">
+          <article class="card dataset-library">
+            <label class="search-field"><span>Find a protein</span><input id="dataset-search" type="search" placeholder="Search protein ID" autocomplete="off"></label>
+            <label class="search-field"><span>Split</span><select id="dataset-split"><option value="all">All splits</option><option value="train">Training</option><option value="validation">Validation</option><option value="test">Test</option></select></label>
+            <p class="caption" id="dataset-match-count" role="status"></p>
+            <div class="dataset-list" id="dataset-list" aria-label="Dataset proteins"></div>
+          </article>
+          <article class="card dataset-structure-card"><div class="section-head"><div><p class="kicker">AF3 backbone</p><h3 id="dataset-protein-title">Choose a protein</h3></div><button id="reset-dataset-view" type="button">Reset</button></div><p class="caption" id="dataset-protein-meta"></p><div id="dataset-viewer" class="mini-viewer"></div><p class="caption" id="dataset-structure-status" role="status"></p><button class="inspect-link" id="inspect-dataset-protein" type="button" hidden>Inspect OTD results <span aria-hidden="true">↗</span></button></article>
+        </div>
+      </section>
+      </div>
+      <div class="workspace-panel" id="panel-model" role="tabpanel" aria-labelledby="tab-model" tabindex="0" hidden>
+        <section id="model-summary">
+          <div class="section-head"><h2>Model statistics</h2><span id="model-architecture"></span></div>
+          <dl class="model-facts" id="model-facts"></dl>
+          <article class="card architecture-card">
+            <div class="section-head"><h3 id="architecture-title">Architecture</h3><span>Select a block</span></div>
+            <div class="architecture-svg-wrap" id="architecture-graph"></div>
+            <div class="architecture-detail" id="architecture-detail" role="status"></div>
+          </article>
+        </section>
+        <section id="training-panel">
+          <div class="section-head"><h2>Training and validation</h2><button id="download-epochs" type="button">Download CSV ↓</button></div>
+          <article class="card training-window">
+            <div class="section-head">
+              <select id="loss-metric" aria-label="Metric to compare"></select>
+              <button class="plot-reset" type="button" data-reset-chart="loss-chart">Reset zoom</button>
+            </div>
+            <p id="metric-description"></p>
+            <div id="loss-chart" class="chart-plot"></div>
+            <div id="epoch-summary"></div>
+            <details id="epoch-log">
+              <summary>Epoch log</summary>
+              <p>Each row shows the selected metric. The gap is validation minus training. The CSV includes all available metrics, with a row for each split and epoch.</p>
+              <div class="table-scroll"><table id="epoch-table"></table></div>
+            </details>
+          </article>
+        </section>
+        <section id="loss-math" class="definitions">
+          <p class="kicker">Training objective</p>
+          <h2>What does the model optimise?</h2>
+          <p>For a protein of length $L$, let $X,Y\in\mathbb R^{L\times4\times3}$ denote the AF3 and experimental backbones in ångströms. Atom indices follow the order $\mathrm N,\mathrm C_\alpha,\mathrm C,\mathrm O$. Given $X$ and frozen AF3 features $H$, the decoder with parameters $\theta$ draws $K$ backbones $S_k\sim q_\theta(\cdot\mid X,H)$ of the same shape.</p>
+          <p>The optimiser minimises the batch mean of the following per-protein loss. The coefficients below come from the selected run.</p>
+          <div class="equation" id="run-equation"></div>
+          <p id="weight-note"></p>
+          <article>
+            <h3>Coordinate Energy Score</h3>
+            <p>We align each sample and the experimental structure to $X$ by masked Kabsch alignment and subtract $X$. For one group of coordinates, write $s_k,y\in\mathbb R^d$ for the sampled and experimental residual vectors. Only valid scalar coordinates count towards $d$. Define $D(a,b)=\lVert a-b\rVert_2/\sqrt d$.</p>
+            <div class="equation">$$E=\frac1K\sum_{k=1}^K D(s_k,y)-\frac{1}{K(K-1)}\sum_{k&lt;l}D(s_k,s_l)$$</div>
+            <p>The first term rewards proximity to the experiment. The second rewards diversity between distinct samples. Here $K\ge 2$. Each group score is averaged over valid groups before combining scales.</p>
+            <div class="equation" id="scale-equation"></div>
+            <p>$E_1,E_4,E_{16}$ use non-overlapping sequence windows of 1, 4 and 16 residues. $E_{\rm all}$ uses the entire backbone. $E_{\rm near}$ uses up to 16 nearest AF3 α-carbons within 15 Å, including the centre, and scores their backbone coordinates. $E_{\rm rel}$ uses differences between the centre and neighbouring α-carbon displacement vectors, excluding self-pairs.</p>
+          </article>
+          <article>
+            <h3>Backbone geometry</h3>
+            <p>Let $P$ contain valid triples $(i,a,b)$ across peptide links from residue $i$ to $i+1$. Each link contributes up to 16 atom pairs. For $p=(i,a,b)$ define $d_p(Z)=\lVert Z_{i,a}-Z_{i+1,b}\rVert_2$.</p>
+            <div class="equation">$$G=\frac{1}{K|P|}\sum_{k=1}^K\sum_{p\in P}\frac{|d_p(S_k)-d_p(Y)|}{10\,\text{Å}}$$</div>
+            <p>Taking the absolute error for each sample prevents opposite deviations from cancelling. The C–N diagnostic in the epoch log instead measures the error of the ensemble mean distance in ångströms.</p>
+          </article>
+          <article>
+            <h3>Confidence and ranking</h3>
+            <p>The confidence penalty compares two error fields. The local field has one entry per valid residue. The pair field has one entry per supported ordered residue pair. Let $a$ be a vector of predicted errors and $b$ the corresponding experimental errors, both in $\mathbb R^n$ after masking and scaling.</p>
+            <div class="equation">$$C=\sum_{m\in\{\mathrm{local},\mathrm{pair}\}}\big[A(a_m,b_m)+R(a_m,b_m)\big]$$</div>
+            <div class="equation">$$A(a,b)=\frac{1}{n}\sum_{i=1}^{n}|a_i-b_i|$$</div>
+            <p>Draw one random valid peer $j_i$ per entry within the same protein. Set $s_i=\operatorname{sign}(b_i-b_{j_i})$ and $J=\{i:s_i\ne0\}$. The ranking penalty is small when predicted differences have the correct sign.</p>
+            <div class="equation">$$R(a,b)=\frac{\sum_{i\in J}\log(1+\exp[-s_i(a_i-a_{j_i})])}{\max(1,|J|)}$$</div>
+            <details>
+              <summary>Local and pair targets used during training</summary>
+              <p>Local targets are $10(1-\mathrm{LDDT}_i(X,Y))$ using experimental contacts. Predictions average a soft threshold error over samples, AF3 contacts within 15 Å and thresholds $t\in\{0.5,1,2,4\}$ Å, then multiply by 10. For distance change $\delta$ in Å, let $u=\sqrt{\delta^2+10^{-8}}-10^{-4}$. With sigmoid $\sigma$ and temperature $\tau=0.1$ Å the soft error is</p>
+              <div class="equation">$$\frac{\sigma((u-t)/\tau)-\sigma(-t/\tau)}{1-\sigma(-t/\tau)}.$$</div>
+              <p>For pairs, $e_{ij}(X,Z)$ is the position error of α-carbon $j$ in the local frame of residue $i$, as defined on Home. Training caps sampled errors before averaging and leaves the target uncapped. Both are scaled by 5 Å.</p>
+              <div class="equation">$$a_{ij}=\frac1K\sum_{k=1}^K\frac{\min(e_{ij}(X,S_k),31.75\,\text{Å})}{5\,\text{Å}},\qquad b_{ij}=\frac{e_{ij}(X,Y)}{5\,\text{Å}}$$</div>
+            </details>
+          </article>
+        </section>
+      </div>
+      <div class="workspace-panel" id="panel-protein" role="tabpanel" aria-labelledby="tab-protein" tabindex="0" hidden>
+<p id="residue-focus" class="residue-focus" role="status" hidden></p>
+<section class="inspection-picker" aria-label="Protein selection"><label class="protein-picker"><span>Protein</span><select id="protein-select" aria-label="Select protein"></select></label></section>
+<section class="protein-overview card">
         <div class="protein-identity"><p class="kicker">Selected protein</p><h2 id="protein-title">Loading…</h2><div class="protein-meta"><span><b id="residue-count">—</b> residues</span><span><b id="sample-count">—</b> samples</span></div></div>
-        <div class="headline-scores"><div><span>OTD pLDDT <i class="rho">ρ</i></span><b id="headline-plddt">—</b></div><div><span>OTD PAE <i class="rho">ρ</i></span><b id="headline-pae">—</b></div></div>
+        <div class="headline-scores"><div><span>OTD pLDDT <i class="rho">ρ</i></span><b id="headline-plddt">—</b></div><div><span>OTD <span class="metric-name">pAE</span> <i class="rho">ρ</i></span><b id="headline-pae">—</b></div></div>
       </section>
-
-      <section class="viewer-shell card">
+<section class="viewer-shell card">
         <div class="section-head"><div><p class="kicker">Ensemble mean</p><h3>Predicted structure</h3></div><button id="reset-view">Reset view</button></div>
         <div id="viewer"></div><p class="caption">Mean coordinates across the stochastic ensemble. Drag to rotate and scroll to zoom.</p>
       </section>
-
-      <section class="viewer-comparison" aria-label="OTD and AF3 confidence comparison">
-        <div class="comparison-grid"><article class="card compare"><p class="kicker">pLDDT error · Spearman <i class="rho">ρ</i></p><div id="lddt-bars"></div></article><article class="card compare"><p class="kicker">Directional PAE · Spearman <i class="rho">ρ</i></p><div id="pae-bars"></div></article></div>
+<section class="viewer-comparison" aria-label="OTD and AF3 confidence comparison">
+        <div class="comparison-grid"><article class="card compare"><p class="kicker">pLDDT error · Spearman <i class="rho">ρ</i></p><div id="lddt-bars"></div></article><article class="card compare"><p class="kicker">Directional <span class="metric-name">pAE</span> · Spearman <i class="rho">ρ</i></p><div id="pae-bars"></div></article></div>
       </section>
-
-      <section class="loss-section section-block compact-section">
-        <div class="section-copy"><p class="kicker">Training objective</p><h2>Training and validation losses</h2><p>The aggregate objective is shown across epochs with best and last checkpoints. Weighted components are reported separately below.</p></div>
-        <article class="card loss-card"><div class="section-head"><h3>Aggregate objective</h3><span>Epoch</span></div><div id="loss-chart"></div></article>
-        <div class="loss-components" id="loss-components"></div>
-      </section>
-
-      <section class="section-block" id="plddt-analysis">
-        <div class="section-copy"><p class="kicker">Residue confidence · <span class="checkpoint-badge" id="active-checkpoint-profile">—</span></p><h2>OTD pLDDT and observed error</h2><p>Both curves use the same error convention and percentage scale, making predicted confidence directly comparable with realised residue-level error.</p></div>
-        <div class="analysis-grid"><article class="card chart-card"><div class="section-head"><h3>Residue error profile</h3><span>Residue</span></div><canvas id="profile-chart" height="280"></canvas><div class="legend"><span><i class="black"></i>100 − OTD pLDDT</span><span><i class="red"></i>Observed error</span></div></article><article class="card metric-table-card"><h3>Confidence indices</h3><div id="lddt-table"></div></article></div>
+<section class="section-block" id="plddt-analysis">
+        <div class="section-copy wide-copy"><p class="kicker">Residue confidence · <span class="checkpoint-badge" id="active-checkpoint-profile">—</span></p><h2>OTD pLDDT and observed error</h2><p>Both curves use the same error convention and percentage scale, making predicted confidence directly comparable with realised residue-level error.</p></div>
+        <div class="analysis-grid"><article class="card chart-card"><div class="section-head"><h3>Residue error profile</h3><button class="plot-reset" data-reset-chart="profile-chart" type="button">Reset zoom</button></div><div id="profile-chart" class="chart-plot profile-plot"></div><p class="plot-hint">Scroll to zoom · drag to select a region · click a point to focus its residue in 3D</p></article><article class="card metric-table-card"><h3>Confidence indices</h3><div id="lddt-table" class="metric-indices"></div></article></div>
         <div class="structure-grid">
-          <div class="viewer-column"><article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">OTD confidence</p><h3>Structure coloured by pLDDT</h3></div><button id="reset-confidence-view">Reset</button></div><div class="mini-viewer" id="confidence-viewer"></div></article><div class="viewer-legend"><strong>pLDDT</strong><div class="legend-rows confidence-bands" aria-label="pLDDT colour legend"><span class="very-low">&lt; 50</span><span class="low">50–70</span><span class="confident">70–90</span><span class="very-high">90–100</span></div></div></div>
-          <div class="viewer-column"><article class="card mini-viewer-card"><div class="section-head"><div><p class="kicker">Realised fit</p><h3>Structure coloured by observed error</h3></div><button id="reset-error-view">Reset</button></div><div class="mini-viewer" id="error-viewer"></div></article><div class="viewer-legend"><strong>Observed error</strong><div class="legend-rows error-bands" aria-label="Observed error colour legend"><span class="error-0">0–25%</span><span class="error-25">25–50%</span><span class="error-50">50–75%</span><span class="error-75">75–100%</span></div></div></div>
+          <div class="viewer-column card"><article class="mini-viewer-card"><div class="section-head"><div><p class="kicker">OTD confidence</p><h3>Structure coloured by pLDDT</h3></div><button id="reset-confidence-view">Reset</button></div><div class="mini-viewer" id="confidence-viewer"></div></article><div class="viewer-legend"><strong>pLDDT</strong><div class="legend-rows confidence-bands" aria-label="pLDDT colour legend"><span class="very-low">&lt; 50</span><span class="low">50–70</span><span class="confident">70–90</span><span class="very-high">90–100</span></div></div></div>
+          <div class="viewer-column card"><article class="mini-viewer-card"><div class="section-head"><div><p class="kicker">Realised fit</p><h3>Structure coloured by observed error</h3></div><button id="reset-error-view">Reset</button></div><div class="mini-viewer" id="error-viewer"></div></article><div class="viewer-legend"><strong>Observed error</strong><div class="legend-rows error-bands" aria-label="Observed error colour legend"><span class="error-0">0–25%</span><span class="error-25">25–50%</span><span class="error-50">50–75%</span><span class="error-75">75–100%</span></div></div></div>
         </div>
       </section>
-
-      <section class="section-block" id="pae-analysis">
-        <div class="section-copy wide-copy"><p class="kicker">Pairwise alignment error · <span class="checkpoint-badge" id="active-checkpoint-pae">—</span></p><h2>PAE, matrix against matrix</h2><p>AF3 and OTD use the same directional convention: row is the alignment frame and column is the measured residue. Dark green denotes low expected alignment error, matching the AlphaFold convention.</p></div>
+<section class="section-block" id="pae-analysis">
+        <div class="section-copy wide-copy"><p class="kicker">Pairwise alignment error · <span class="checkpoint-badge" id="active-checkpoint-pae">—</span></p><h2>pAE, matrix against matrix</h2><p>AF3 and OTD use the same directional convention: row is the alignment frame and column is the measured residue. Dark green denotes low expected alignment error, matching the AlphaFold convention.</p></div>
         <div class="matrix-grid">
-          <article class="card matrix-card"><div class="section-head"><h3>AF3 PAE</h3><span id="af3-matrix-max">—</span></div><canvas id="af3-pae-matrix" width="620" height="620"></canvas><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
-          <article class="card matrix-card"><div class="section-head"><h3>OTD PAE</h3><span id="otd-matrix-max">—</span></div><canvas id="otd-pae-matrix" width="620" height="620"></canvas><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
-          <article class="card metric-table-card pae-index-card"><h3>PAE indices</h3><div id="pae-table"></div></article>
+          <article class="card matrix-card"><div class="section-head"><h3>AF3 pAE</h3><div class="matrix-actions"><span id="af3-matrix-max">—</span><button class="plot-reset" data-reset-chart="af3-pae-matrix" type="button">Reset zoom</button></div></div><div id="af3-pae-matrix" class="chart-plot matrix-plot"></div><p class="plot-hint">Drag to highlight both residue ranges in 3D · click a cell to inspect a pair</p><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
+          <article class="card matrix-card"><div class="section-head"><h3>OTD pAE</h3><div class="matrix-actions"><span id="otd-matrix-max">—</span><button class="plot-reset" data-reset-chart="otd-pae-matrix" type="button">Reset zoom</button></div></div><div id="otd-pae-matrix" class="chart-plot matrix-plot"></div><p class="plot-hint">Drag to highlight both residue ranges in 3D · click a cell to inspect a pair</p><div class="scale"><span>0 Å</span><i></i><span>30 Å</span></div></article>
+          <article class="card metric-table-card pae-index-card"><h3>pAE indices</h3><div id="pae-table" class="metric-indices"></div></article>
         </div>
       </section>
-
-      <section class="section-block"><div class="section-copy wide-copy"><p class="kicker">Internal consistency</p><h2>Does the ensemble disagree where it is wrong?</h2><p>Internal consistency compares ensemble disagreement with realised fitting error, independently at residue and pair level.</p></div><div class="consistency-grid" id="consistency-cards"></div><div class="consistency-visual-grid"><article class="card chart-card consistency-profile-card"><div class="section-head"><h3>Residue profile</h3><span>Residue</span></div><canvas id="consistency-profile-chart" height="260"></canvas><div class="legend consistency-legend"><span><i class="black"></i>Realised error <span class="epsilon">ε<sub>F</sub></span></span><span><i class="gray"></i>Ensemble disagreement <span class="epsilon">ε<sub>D</sub></span></span></div></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise realised error ε<sub>F</sub></h3><span id="pair-fit-max">—</span></div><canvas id="pair-fit-matrix" width="620" height="620"></canvas></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise disagreement ε<sub>D</sub></h3><span id="pair-dispersion-max">—</span></div><canvas id="pair-dispersion-matrix" width="620" height="620"></canvas></article></div></section>
-
-      <section class="section-block global-section" id="global-results">
-        <div class="section-copy wide-copy"><p class="kicker">Global statistics</p><h2>Results across the held-out set</h2><p>Macro averages every protein equally, pooled combines all observations, and between proteins measures whether mean difficulty is ranked correctly.</p></div>
+<section class="section-block"><div class="section-copy wide-copy"><p class="kicker">Internal consistency</p><h2>Does the ensemble disagree where it is wrong?</h2><p>Dispersion ε<sub>D</sub> is the mean absolute difference between ensemble members. Error ε<sub>F</sub> is the mean absolute difference from the experimental observation. Each point represents a residue (averaged over four LDDT thresholds) or an ordered pair of residues (aligned error in Å).</p><p id="consistency-status" role="status"></p></div><div class="consistency-grid" id="consistency-cards"></div><div class="consistency-visual-grid"><article class="card chart-card consistency-profile-card"><div class="section-head"><h3>Residue profile</h3><button class="plot-reset" data-reset-chart="consistency-profile-chart" type="button">Reset zoom</button></div><div id="consistency-profile-chart" class="chart-plot profile-plot"></div><p class="plot-hint">Scroll to zoom · drag to select a region · click a point to focus its residue in 3D</p></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise realised error ε<sub>F</sub></h3><div class="matrix-actions"><span id="pair-fit-max">—</span><button class="plot-reset" data-reset-chart="pair-fit-matrix" type="button">Reset zoom</button></div></div><div id="pair-fit-matrix" class="chart-plot matrix-plot"></div><p class="plot-hint">Zoom into a region · click a cell to inspect both residues in 3D</p><div class="scale grayscale"><span>Low</span><i></i><span>High</span></div></article><article class="card matrix-card"><div class="section-head"><h3>Pairwise dispersion ε<sub>D</sub></h3><div class="matrix-actions"><span id="pair-dispersion-max">—</span><button class="plot-reset" data-reset-chart="pair-dispersion-matrix" type="button">Reset zoom</button></div></div><div id="pair-dispersion-matrix" class="chart-plot matrix-plot"></div><p class="plot-hint">Zoom into a region · click a cell to inspect both residues in 3D</p><div class="scale magma"><span>Low</span><i></i><span>High</span></div></article></div></section>
+<section class="section-block global-section" id="global-results">
+        <div class="section-copy wide-copy"><p class="kicker">Evaluation cohort</p><h2>Per-protein scores</h2><p>Macro averages every protein equally, pooled combines all observations, and between proteins measures whether mean difficulty is ranked correctly.</p></div>
         <article class="card global-card"><div class="table-heading"><h3>Aggregate correlations</h3><span>Spearman <i class="rho">ρ</i></span></div><div class="table-scroll"><table id="global-table"></table></div></article>
         <article class="card global-card"><div class="table-heading"><h3>Per-protein scores</h3><span>Select a protein to inspect it</span></div><div class="table-scroll protein-table-scroll"><table id="protein-table"></table></div></article>
       </section>
-      <section class="section-block compact-section model-section" id="model">
-        <div class="section-copy wide-copy"><p class="kicker">Model architecture</p><h2>From an AF3 prediction to a calibrated structural ensemble</h2><p>The model does not replace AlphaFold 3. It learns a conditional distribution of backbone corrections around the AF3 prediction, preserving protein geometry while exposing uncertainty that a single structure cannot show.</p></div>
-        <article class="card network-card">
-          <div class="table-heading"><div><p class="kicker">pairmlp_ax2_msg_corr1</p><h3>Computational architecture</h3></div><span>Arrows denote learned dependencies</span></div>
-          <svg class="network-diagram" viewBox="0 0 1120 510" role="img" aria-labelledby="network-title network-desc">
-            <title id="network-title">OTD pair MLP architecture</title><desc id="network-desc">AF3 residue and pair representations feed a pair encoder and residue context. Transported masks condition a four-layer decoder with pair message passing and a correlation branch before local-frame backbone residual output.</desc>
-            <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>
-            <g class="network-links">
-              <path d="M120 135 C175 135 180 100 225 100"/><path d="M120 135 C175 135 180 235 225 235"/>
-              <path d="M120 300 C175 300 180 235 225 235"/><path d="M120 300 C175 300 180 365 225 365"/>
-              <path d="M345 100 C400 100 405 185 455 185"/><path d="M345 235 C400 235 405 185 455 185"/>
-              <path d="M345 365 C400 365 405 305 455 305"/><path class="stochastic" d="M575 305 C620 305 625 220 675 220"/>
-              <path d="M575 185 C625 185 625 220 675 220"/><path d="M785 220 C825 220 825 220 865 220"/>
-              <path class="loop" d="M720 265 C720 335 850 335 850 250"/><path class="loop" d="M750 265 C750 385 895 385 895 250"/>
-              <path d="M975 220 C1010 220 1015 220 1050 220"/><path d="M920 265 C920 325 1010 325 1050 255"/>
-            </g>
-            <g class="network-stage"><text x="35" y="38">AF3 conditioning</text><text x="215" y="38">Feature encoders</text><text x="445" y="38">Stochastic transport</text><text x="670" y="38">Residual decoder ×4</text><text x="860" y="38">Pair correlation</text><text x="1015" y="38">Output</text></g>
-            <g class="network-block input"><rect x="25" y="90" width="95" height="90" rx="18"/><text x="72" y="123">Residue</text><text x="72" y="142">features</text><circle cx="48" cy="160" r="5"/><circle cx="72" cy="160" r="5"/><circle cx="96" cy="160" r="5"/></g>
-            <g class="network-block input"><rect x="25" y="255" width="95" height="90" rx="18"/><text x="72" y="288">Pair</text><text x="72" y="307">embedding</text><circle cx="48" cy="325" r="5"/><circle cx="72" cy="325" r="5"/><circle cx="96" cy="325" r="5"/></g>
-            <g class="network-block"><rect x="225" y="65" width="120" height="70" rx="18"/><text x="285" y="93">Residue MLP</text><text class="detail" x="285" y="113">hidden 1024</text></g>
-            <g class="network-block"><rect x="225" y="190" width="120" height="90" rx="18"/><text x="285" y="219">Pair MLP ×3</text><text class="detail" x="285" y="240">32 channels</text><text class="detail" x="285" y="258">pointwise GELU</text></g>
-            <g class="network-block"><rect x="225" y="325" width="120" height="80" rx="18"/><text x="285" y="354">Attention pool</text><text class="detail" x="285" y="375">row + column</text><text class="detail" x="285" y="391">2 heads</text></g>
-            <g class="network-block"><rect x="455" y="145" width="120" height="80" rx="18"/><text x="515" y="174">Fused context</text><text class="detail" x="515" y="195">residue + pair</text><circle cx="485" cy="210" r="4"/><circle cx="515" cy="210" r="4"/><circle cx="545" cy="210" r="4"/></g>
-            <g class="network-block stochastic"><rect x="455" y="265" width="120" height="80" rx="18"/><text x="515" y="294">Mask flow</text><text class="detail" x="515" y="315">256 × 2</text><text class="detail" x="515" y="331">latent 64</text></g>
-            <g class="network-block decoder"><rect x="675" y="175" width="110" height="90" rx="18"/><text x="730" y="204">Dense + GELU</text><text class="detail" x="730" y="226">1024 neurons</text><text class="detail" x="730" y="245">transported mask</text><circle cx="700" cy="257" r="4"/><circle cx="720" cy="257" r="4"/><circle cx="740" cy="257" r="4"/><circle cx="760" cy="257" r="4"/></g>
-            <g class="network-block"><rect x="865" y="175" width="110" height="90" rx="18"/><text x="920" y="204">Pair message</text><text class="detail" x="920" y="226">down → mix → up</text><text class="detail" x="920" y="245">corr. dim 64</text></g>
-            <g class="network-block output"><rect x="1050" y="175" width="55" height="90" rx="18"/><text x="1077" y="204">N</text><text x="1077" y="222">Cα</text><text x="1077" y="240">C</text><text x="1077" y="258">O</text></g>
-            <text class="network-note" x="685" y="410">Each decoder layer receives a transported mask and pairwise message.</text><text class="network-note" x="685" y="432">The final 4-atom residual is rotated into the local AF3 backbone frame.</text>
-          </svg>
-        </article>
-        <div class="model-math-grid">
-          <article class="card model-math"><p class="kicker">Conditional ensemble</p><div>\[X^{(s)} = X_{\mathrm{AF3}} + R(X_{\mathrm{AF3}})\,\Delta_\theta\!\left(h,\widetilde m^{(s)}\right),\qquad s=1,\ldots,S\]</div><p>The local rotation frame \(R\) makes decoded corrections transform with the protein, while \(\widetilde m^{(s)}\) indexes a transported stochastic mask.</p></article>
-          <article class="card model-math"><p class="kicker">Transported dropout</p><div>\[\frac{d z_t}{dt}=v_\theta(z_t,h),\qquad \widetilde m=\sigma(z_1),\qquad \mathcal K=\int_0^1\!\lVert v_\theta(z_t,h)\rVert_2^2\,dt\]</div><p>The kinetic action regularises the transport: dependencies can be learned without allowing an unnecessarily violent deformation of the base mask distribution.</p></article>
-          <article class="card model-math objective"><p class="kicker">Proper scoring objective</p><div>\[\operatorname{ES}(\{Y_s\},y)=\frac1S\sum_s d(Y_s,y)-\frac{1}{2S^2}\sum_{s,t}d(Y_s,Y_t)\]</div><div>\[\mathcal L=\operatorname{ES}_{\mathrm{lDDT}}+\lambda_{\mathrm{PAE}}\operatorname{ES}_{\mathrm{PAE}}+\lambda_{\mathrm{geom}}\mathcal L_{\mathrm{geom}}+\lambda_K\mathcal K\]</div><p>The first term rewards accuracy; the pairwise term rewards honest dispersion. The distance \(d\) is evaluated on structure-aware observables such as soft-lDDT and directional PAE.</p></article>
-        </div>
+<section class="section-block statistics-section" id="result-statistics">
+        <div class="section-copy wide-copy"><p class="kicker">Result statistics</p><h2>Performance across evaluated proteins</h2><p>Scatter and marginal distribution of OTD residue-error ranking performance on the currently selected evaluation export.</p></div>
+        <div class="statistics-grid"><article class="card stat-card"><div class="section-head"><h3>Protein length vs LDDT correlation</h3><span>One point per protein</span></div><div id="results-scatter" class="chart-plot"></div><p class="plot-hint">Scroll to zoom · drag to select a region · double-click to reset</p></article><article class="card stat-card"><div class="section-head"><h3>OTD LDDT correlations</h3><span>Distribution</span></div><div id="results-histogram" class="chart-plot"></div><p class="plot-hint">Scroll to zoom · drag to select a region · double-click to reset</p></article></div>
       </section>
+<section class="section-block statistics-section" id="protein-distributions"><div class="section-copy wide-copy"><p class="kicker">Protein distributions</p><h2>Ranking and calibration across proteins</h2><p>Each point is a protein. Compare the distribution of AF3 and OTD ranking performance and inspect individual calibration gaps.</p></div><div class="statistics-grid"><article class="card stat-card"><div class="section-head"><h3>LDDT ranking · AF3 vs OTD</h3><button class="plot-reset" data-reset-chart="results-violin" type="button">Reset zoom</button></div><div id="results-violin" class="chart-plot"></div><p class="plot-hint">Median and quartiles inside each violin · click a point to inspect</p></article><article class="card stat-card"><div class="section-head"><h3>Calibration gaps</h3><button class="plot-reset" data-reset-chart="calibration-violin" type="button">Reset zoom</button></div><div id="calibration-violin" class="chart-plot"></div><p class="plot-hint">OTD predicted minus observed error · click a point to inspect</p></article></div></section>
+<section class="section-block statistics-section" id="calibration-statistics">
+        <div class="section-copy wide-copy"><p class="kicker">Calibration</p><h2>Predicted against realised error</h2><p>Each point compares mean OTD residue error with mean observed error for one protein. The histogram shows signed prediction minus observation.</p></div>
+        <div class="statistics-grid"><article class="card stat-card"><div class="section-head"><h3>Mean predicted vs observed error</h3><span>One point per protein</span></div><div id="calibration-scatter" class="chart-plot"></div><p class="plot-hint">Scroll to zoom · drag to select a region · double-click to reset</p></article><article class="card stat-card"><div class="section-head"><h3>Calibration gaps</h3><span>Predicted − observed</span></div><div id="calibration-histogram" class="chart-plot"></div><p class="plot-hint">Scroll to zoom · drag to select a region · double-click to reset</p></article></div>
+      </section>
+      </div>
+      </div>
+      </div>
       <footer>OTD · STRUCTURE AND UNCERTAINTY EXPLORER</footer>
     </main>
+    <nav class="floating-navigation" role="tablist" aria-label="Explore results">
+      <button id="tab-home" type="button" role="tab" aria-controls="panel-home" aria-selected="true" tabindex="0" data-view="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3 21 10V21H15V14H9V21H3Z"/></svg><span>Home</span></button>
+      <button id="tab-dataset" type="button" role="tab" aria-controls="panel-dataset" aria-selected="false" tabindex="-1" data-view="dataset"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 4 16 4 16 0V5M4 12v7c0 4 16 4 16 0v-7"/></svg><span>Dataset</span></button>
+      <button id="tab-model" type="button" role="tab" aria-controls="panel-model" aria-selected="false" tabindex="-1" data-view="model"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg><span>Model</span></button>
+      <button id="tab-protein" type="button" role="tab" aria-controls="panel-protein" aria-selected="false" tabindex="-1" data-view="protein"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 17v-6l4 6v-6m0 2 5-3 6 4 4-2m-10-2V5m5 9v5m2-5v5"/><circle cx="10" cy="3" r="1.8"/><circle cx="22" cy="11" r="1.6"/><circle cx="16" cy="21" r="1.8"/></svg><span>Protein inspection</span></button>
+    </nav>
+    <dialog id="bin-picker" aria-labelledby="bin-title">
+      <div class="section-head">
+        <h2 id="bin-title">Choose a protein</h2>
+        <form method="dialog"><button aria-label="Close protein picker">×</button></form>
+      </div>
+      <p id="bin-context"></p>
+      <input id="bin-search" type="search" aria-label="Filter proteins by PDB ID" placeholder="Search PDB ID" autocomplete="off" autofocus>
+      <p id="bin-count" role="status"></p>
+      <div id="bin-proteins"></div>
+    </dialog>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

@@ -1,0 +1,382 @@
+[
+ {
+  "name": "MET",
+  "code": "M",
+  "plddt": 97.39
+ },
+ {
+  "name": "GLN",
+  "code": "Q",
+  "plddt": 98.12
+ },
+ {
+  "name": "ILE",
+  "code": "I",
+  "plddt": 98.61
+ },
+ {
+  "name": "PHE",
+  "code": "F",
+  "plddt": 98.52
+ },
+ {
+  "name": "VAL",
+  "code": "V",
+  "plddt": 98.21
+ },
+ {
+  "name": "LYS",
+  "code": "K",
+  "plddt": 97.37
+ },
+ {
+  "name": "THR",
+  "code": "T",
+  "plddt": 92.36
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 88.78
+ },
+ {
+  "name": "THR",
+  "code": "T",
+  "plddt": 89.87
+ },
+ {
+  "name": "GLY",
+  "code": "G",
+  "plddt": 91.05
+ },
+ {
+  "name": "LYS",
+  "code": "K",
+  "plddt": 94.31
+ },
+ {
+  "name": "THR",
+  "code": "T",
+  "plddt": 96.77
+ },
+ {
+  "name": "ILE",
+  "code": "I",
+  "plddt": 94.47
+ },
+ {
+  "name": "THR",
+  "code": "T",
+  "plddt": 97.49
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 97.94
+ },
+ {
+  "name": "GLU",
+  "code": "E",
+  "plddt": 97.99
+ },
+ {
+  "name": "VAL",
+  "code": "V",
+  "plddt": 98.32
+ },
+ {
+  "name": "GLU",
+  "code": "E",
+  "plddt": 98.01
+ },
+ {
+  "name": "PRO",
+  "code": "P",
+  "plddt": 98.17
+ },
+ {
+  "name": "SER",
+  "code": "S",
+  "plddt": 98.54
+ },
+ {
+  "name": "ASP",
+  "code": "D",
+  "plddt": 98.69
+ },
+ {
+  "name": "THR",
+  "code": "T",
+  "plddt": 98.71
+ },
+ {
+  "name": "ILE",
+  "code": "I",
+  "plddt": 98.64
+ },
+ {
+  "name": "GLU",
+  "code": "E",
+  "plddt": 98.43
+ },
+ {
+  "name": "ASN",
+  "code": "N",
+  "plddt": 98.27
+ },
+ {
+  "name": "VAL",
+  "code": "V",
+  "plddt": 98.55
+ },
+ {
+  "name": "LYS",
+  "code": "K",
+  "plddt": 98.23
+ },
+ {
+  "name": "ALA",
+  "code": "A",
+  "plddt": 98.44
+ },
+ {
+  "name": "LYS",
+  "code": "K",
+  "plddt": 97.98
+ },
+ {
+  "name": "ILE",
+  "code": "I",
+  "plddt": 97.34
+ },
+ {
+  "name": "GLN",
+  "code": "Q",
+  "plddt": 96.56
+ },
+ {
+  "name": "ASP",
+  "code": "D",
+  "plddt": 96.67
+ },
+ {
+  "name": "LYS",
+  "code": "K",
+  "plddt": 94.71
+ },
+ {
+  "name": "GLU",
+  "code": "E",
+  "plddt": 93.5
+ },
+ {
+  "name": "GLY",
+  "code": "G",
+  "plddt": 93.88
+ },
+ {
+  "name": "ILE",
+  "code": "I",
+  "plddt": 94.14
+ },
+ {
+  "name": "PRO",
+  "code": "P",
+  "plddt": 94.87
+ },
+ {
+  "name": "PRO",
+  "code": "P",
+  "plddt": 95.93
+ },
+ {
+  "name": "ASP",
+  "code": "D",
+  "plddt": 94.77
+ },
+ {
+  "name": "GLN",
+  "code": "Q",
+  "plddt": 95.84
+ },
+ {
+  "name": "GLN",
+  "code": "Q",
+  "plddt": 96.89
+ },
+ {
+  "name": "ARG",
+  "code": "R",
+  "plddt": 97.05
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 98.06
+ },
+ {
+  "name": "ILE",
+  "code": "I",
+  "plddt": 98.13
+ },
+ {
+  "name": "PHE",
+  "code": "F",
+  "plddt": 98.03
+ },
+ {
+  "name": "ALA",
+  "code": "A",
+  "plddt": 95.06
+ },
+ {
+  "name": "GLY",
+  "code": "G",
+  "plddt": 95.04
+ },
+ {
+  "name": "LYS",
+  "code": "K",
+  "plddt": 95.08
+ },
+ {
+  "name": "GLN",
+  "code": "Q",
+  "plddt": 96.55
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 97.96
+ },
+ {
+  "name": "GLU",
+  "code": "E",
+  "plddt": 97.8
+ },
+ {
+  "name": "ASP",
+  "code": "D",
+  "plddt": 97.9
+ },
+ {
+  "name": "GLY",
+  "code": "G",
+  "plddt": 97.8
+ },
+ {
+  "name": "ARG",
+  "code": "R",
+  "plddt": 98.47
+ },
+ {
+  "name": "THR",
+  "code": "T",
+  "plddt": 98.61
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 98.56
+ },
+ {
+  "name": "SER",
+  "code": "S",
+  "plddt": 98.25
+ },
+ {
+  "name": "ASP",
+  "code": "D",
+  "plddt": 98.18
+ },
+ {
+  "name": "TYR",
+  "code": "Y",
+  "plddt": 98.09
+ },
+ {
+  "name": "ASN",
+  "code": "N",
+  "plddt": 97.66
+ },
+ {
+  "name": "ILE",
+  "code": "I",
+  "plddt": 98.5
+ },
+ {
+  "name": "GLN",
+  "code": "Q",
+  "plddt": 97.62
+ },
+ {
+  "name": "LYS",
+  "code": "K",
+  "plddt": 97.81
+ },
+ {
+  "name": "GLU",
+  "code": "E",
+  "plddt": 98.21
+ },
+ {
+  "name": "SER",
+  "code": "S",
+  "plddt": 98.16
+ },
+ {
+  "name": "THR",
+  "code": "T",
+  "plddt": 97.93
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 98.33
+ },
+ {
+  "name": "HIS",
+  "code": "H",
+  "plddt": 98.04
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 97.68
+ },
+ {
+  "name": "VAL",
+  "code": "V",
+  "plddt": 96.04
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 92.32
+ },
+ {
+  "name": "ARG",
+  "code": "R",
+  "plddt": 86.68
+ },
+ {
+  "name": "LEU",
+  "code": "L",
+  "plddt": 79.05
+ },
+ {
+  "name": "ARG",
+  "code": "R",
+  "plddt": 70.48
+ },
+ {
+  "name": "GLY",
+  "code": "G",
+  "plddt": 58.98
+ },
+ {
+  "name": "GLY",
+  "code": "G",
+  "plddt": 49.15
+ }
+]

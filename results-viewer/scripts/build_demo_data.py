@@ -1,75 +1,72 @@
-#!/usr/bin/env python3
-"""Build a small, trackable dashboard dataset from two representative proteins."""
-from __future__ import annotations
-
+"""Export four inspected structures plus full validation statistics for Pages."""
 import json
 import shutil
+import tempfile
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+PUBLIC = ROOT / "public"
+DEMO = ROOT / "public-demo"
+MODEL = "direct_af3_signed_relative20_large_n2046_k24_e40_lr1e4_s0_confidence020"
+CHECKPOINT = "validation_epoch030_k128"
+IDS = ("7hto", "7ibr", "7zpe", "8rs7")
 
-VIEWER_ROOT = Path(__file__).resolve().parents[1]
-SOURCE = VIEWER_ROOT / "public" / "data" / "models"
-TARGET = VIEWER_ROOT / "public-demo" / "data" / "models"
-PROTEINS = ("9wyy", "9wwv")
 
-
-def compact_json(path: Path, payload: object) -> None:
+def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, separators=(",", ":")))
+    path.write_text(json.dumps(data, separators=(",", ":"), allow_nan=False))
 
 
-def main() -> None:
-    registry_path = SOURCE / "index.json"
-    if not registry_path.is_file():
-        raise SystemExit("Full viewer data is missing; run npm run sync first")
-
-    demo_public = VIEWER_ROOT / "public-demo"
-    shutil.rmtree(TARGET, ignore_errors=True)
-    demo_public.mkdir(parents=True, exist_ok=True)
-    for name in ("icon-mark.png", "icon.pdf", "icon.png"):
-        shutil.copy2(VIEWER_ROOT / "public" / name, demo_public / name)
-    shutil.copytree(
-        VIEWER_ROOT / "public" / "fonts", demo_public / "fonts", dirs_exist_ok=True
-    )
-    registry = json.loads(registry_path.read_text())
-    available_models = []
-    copied = 0
-
-    for model in registry.get("models", []):
-        checkpoints = []
-        for checkpoint in model.get("checkpoints", []):
-            dataset_id = checkpoint["base"].rstrip("/").rsplit("/", 1)[-1]
-            source_root = SOURCE / dataset_id
-            index_path = source_root / "index.json"
-            if not index_path.is_file():
+def export(root):
+    registry = json.loads((PUBLIC / "data/models/index.json").read_text())
+    model = next(m for m in registry["models"] if m["id"] == MODEL)
+    checkpoint = next(c for c in model["checkpoints"] if c["id"] == CHECKPOINT)
+    base = checkpoint["base"].lstrip("/")
+    source = PUBLIC / base
+    index = json.loads((source / "index.json").read_text())
+    index["validation_metrics"] = index["proteins"]
+    index["proteins"] = [p for p in index["proteins"] if p["id"] in IDS]
+    if len(index["proteins"]) != len(IDS):
+        raise ValueError("Missing validation examples")
+    for rows in index["dataset_statistics"].values():
+        for row in rows:
+            if row["protein_id"] not in IDS:
+                row["structure"] = None
+    samples = ROOT.parent / "runs" / MODEL / "validation_evaluations/epoch030_k128/samples"
+    for row in index["proteins"]:
+        pid = row["id"]
+        path = Path("proteins") / (pid + ".json")
+        payload = json.loads((source / path).read_text())
+        cache = ROOT / "node_modules/.cache/inspection" / MODEL / "validation/epoch030_k128" / (pid + ".json")
+        sample = samples / ("00_" + pid + ".npz")
+        dependencies = [sample, ROOT / "scripts/consistency.py", ROOT.parent / "src/af3_otd/geometry/evaluation.py"]
+        if cache.exists() and cache.stat().st_mtime > max(p.stat().st_mtime for p in dependencies):
+            metrics = json.loads(cache.read_text())
+        else:
+            from consistency import inspect, safe_json
+            metrics = json.loads(safe_json(inspect(sample)))
+            write(cache, metrics)
+        payload["consistency"] = metrics
+        for key in ("residue", "pair"):
+            row["metrics"]["epsilon_df_" + key] = metrics[key]["rho"]
+        write(root / base / path, payload)
+        for url in set(payload["files"].values()):
+            if not url:
                 continue
-            index = json.loads(index_path.read_text())
-            selected = [row for row in index.get("proteins", []) if row.get("id") in PROTEINS]
-            if len(selected) != len(PROTEINS):
-                continue
-
-            target_root = TARGET / dataset_id
-            compact_json(target_root / "index.json", {**index, "proteins": selected})
-            for protein_id in PROTEINS:
-                payload = json.loads((source_root / "proteins" / f"{protein_id}.json").read_text())
-                compact_json(target_root / "proteins" / f"{protein_id}.json", payload)
-                for url in set(payload["files"].values()):
-                    filename = Path(url).name
-                    destination = target_root / "structures" / filename
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source_root / "structures" / filename, destination)
-            checkpoints.append(checkpoint)
-            copied += 1
-
-        if checkpoints:
-            available_models.append({**model, "base": checkpoints[0]["base"], "checkpoints": checkpoints})
-
-    compact_json(TARGET / "index.json", {
-        "schema_version": registry.get("schema_version", 1),
-        "models": available_models,
-    })
-    print(f"Demo dataset: {len(PROTEINS)} proteins, {len(available_models)} models, {copied} checkpoints")
+            relative = Path(url.lstrip("/"))
+            if not relative.is_relative_to("data") or ".." in relative.parts or relative.suffix != ".pdb":
+                raise ValueError(url)
+            (root / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(PUBLIC / relative, root / relative)
+    write(root / base / "index.json", index)
+    model.update(base=checkpoint["base"], checkpoints=[checkpoint])
+    write(root / "data/models/index.json", dict(schema_version=1, models=[model]))
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+        export(Path(folder))
+        if (DEMO / "data").exists():
+            shutil.rmtree(DEMO / "data")
+        shutil.move(Path(folder) / "data", DEMO / "data")
+    print(f"Exported {MODEL}, {CHECKPOINT}, {len(IDS)} structures")

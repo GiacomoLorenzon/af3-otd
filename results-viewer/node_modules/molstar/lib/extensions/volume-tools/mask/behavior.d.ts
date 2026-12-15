@@ -1,6 +1,0 @@
-/**
- * Copyright (c) 2026 mol* contributors, licensed under MIT, See LICENSE file for more info.
- * @author Tadej Satler <tadej.satler@gmail.com>
- */
-/** PluginBehavior that marks the mask tool as active in the plugin. */
-export declare const VolumeMaskBehavior: import("../../../mol-state/index.js").StateTransformer<any, any, any>;

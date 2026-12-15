@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import hashlib
 import sys
 from pathlib import Path
 
@@ -13,6 +14,18 @@ import gemmi
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+def safe_json(payload):
+    def clean(value):
+        if isinstance(value, float) and not np.isfinite(value):
+            return None
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+    return json.dumps(clean(payload), separators=(",", ":"), allow_nan=False)
+
+
 def csv_rows(path: Path) -> list[dict[str, object]]:
     if not path.is_file():
         return []
@@ -20,6 +33,9 @@ def csv_rows(path: Path) -> list[dict[str, object]]:
     for row in csv.DictReader(path.open()):
         converted = {}
         for key, value in row.items():
+            if key == "protein_id":
+                converted[key] = value
+                continue
             try:
                 converted[key] = float(value)
             except (TypeError, ValueError):
@@ -45,18 +61,23 @@ def training_losses(run_dir: Path) -> dict[str, object] | None:
     best = min(history, key=lambda row: float(row["validation_scoring_objective"]))
     last = history[-1]
     definitions = (
-        ("Joint soft-lDDT ES", "validation_joint_soft_lddt_es", 1.0),
-        ("Joint PAE ES", "validation_joint_pae_es", config.get("lambda_joint_pae_es", 0.0)),
-        ("Pair PAE CRPS", "validation_pair_pae_crps", config.get("lambda_pair_pae_crps", 0.0)),
+        ("Coordinate Energy Score", "validation_multiscale_coordinate_es", config.get("lambda_coordinate_score", 0.0)),
+        ("Full-field Mehler", "validation_mehler_kernel_score", config.get("lambda_full_kernel", 0.0)),
+        ("Local-distance Mehler", "validation_local_distance_mehler_score", config.get("lambda_local_distance", 0.0)),
+        ("Pair-frame Mehler", "validation_pair_frame_mehler_score", config.get("lambda_pair_frame", 0.0)),
+        ("Backbone geometry", "validation_backbone_geometry_mae", config.get("lambda_backbone_geometry", 0.0)),
+        ("Joint soft-LDDT ES", "validation_joint_soft_lddt_es", config.get("lambda_joint_lddt_es", 0.0)),
+        ("Joint pAE ES", "validation_joint_pae_es", config.get("lambda_joint_pae_es", 0.0)),
+        ("Pair pAE CRPS", "validation_pair_pae_crps", config.get("lambda_pair_pae_crps", 0.0)),
         ("Backbone geometry CRPS", "validation_backbone_geometry_crps", config.get("lambda_backbone_geometry", 0.0)),
-        ("Global soft-lDDT CRPS", "validation_global_soft_lddt_crps", config.get("lambda_global_lddt_crps", 0.0)),
-        ("Residue soft-lDDT CRPS", "validation_soft_lddt_crps", config.get("lambda_residue_lddt_crps", 0.0)),
-        ("Log-error soft-lDDT CRPS", "validation_log_soft_lddt_crps", config.get("lambda_log_lddt_crps", 0.0)),
+        ("Global soft-LDDT CRPS", "validation_global_soft_lddt_crps", config.get("lambda_global_lddt_crps", 0.0)),
+        ("Residue soft-LDDT CRPS", "validation_soft_lddt_crps", config.get("lambda_residue_lddt_crps", 0.0)),
+        ("Log-error soft-LDDT CRPS", "validation_log_soft_lddt_crps", config.get("lambda_log_lddt_crps", 0.0)),
         ("Kinetic penalty", "validation_kinetic", config.get("lambda_kinetic", 0.0)),
     )
     rows = []
     for label, key, coefficient in definitions:
-        if key not in best or key not in last:
+        if not coefficient or key not in best or key not in last:
             continue
         rows.append({
             "label": label,
@@ -90,6 +111,108 @@ def training_losses(run_dir: Path) -> dict[str, object] | None:
             for item in history
         ],
     }
+
+
+def dataset_structure(row: dict[str, str]) -> str | None:
+    """Share native AF3 backbone structures across model/checkpoint exports."""
+    source = Path(row.get("prediction_cif", ""))
+    if not source.is_absolute():
+        source = PROJECT_ROOT / source
+    if not source.is_file():
+        return None
+    chain_id = row.get("pred_chain", "A")
+    identity = f"{source.resolve()}:{source.stat().st_mtime_ns}:{chain_id}"
+    name = hashlib.sha256(identity.encode()).hexdigest()[:24] + ".pdb"
+    directory = Path(__file__).resolve().parents[1] / "public/data/structures/af3"
+    output = directory / name
+    if not output.exists():
+        try:
+            chain = gemmi.read_structure(str(source))[0][chain_id]
+            coordinates, masks, names = [], [], []
+            for residue in chain.get_polymer():
+                if residue.find_atom("CA", "*") is None:
+                    continue
+                atoms, present = [], []
+                for atom_name in ("N", "CA", "C", "O"):
+                    atom = residue.find_atom(atom_name, "*")
+                    atoms.append([atom.pos.x, atom.pos.y, atom.pos.z] if atom else [0., 0., 0.])
+                    present.append(atom is not None)
+                coordinates.append(atoms)
+                masks.append(present)
+                names.append(residue.name[:3].upper())
+            if not coordinates:
+                return None
+            directory.mkdir(parents=True, exist_ok=True)
+            write_pdb(output, np.asarray(coordinates), np.asarray(masks), names)
+        except (OSError, RuntimeError, ValueError, IndexError, KeyError):
+            return None
+    return f"/data/structures/af3/{name}"
+
+
+def model_configuration(run_dir: Path) -> dict[str, object]:
+    path = run_dir / "training_config.json"
+    if not path.is_file():
+        return {}
+    config = json.loads(path.read_text())
+    config = {**config, **config.get("model", {})}
+    keys = (
+        "architecture", "hidden_dim", "node_dim", "edge_dim", "latent_dim",
+        "otd_latent_dim", "decoder_layers", "transformer_blocks", "attention_heads",
+        "flow_steps", "dropout_probability", "backbone_atoms", "local_graph_neighbors",
+        "long_range_graph_neighbors", "spatial_cutoff", "training_samples",
+        "validation_samples", "evaluation_samples", "epochs", "learning_rate",
+        "loss", "seed", "excluded_training_ids", "encoder_layers", "af3_direct_features", "flow_width", "flow_depth",
+    )
+    result = {key: config[key] for key in keys if key in config}
+    checkpoint = run_dir / "last_params.msgpack"
+    if checkpoint.is_file():
+        from flax import serialization
+        def count(tree):
+            if isinstance(tree, dict):
+                return sum(count(value) for value in tree.values())
+            if isinstance(tree, (list, tuple)):
+                return sum(count(value) for value in tree)
+            return int(np.size(tree))
+        result["parameter_count"] = count(serialization.msgpack_restore(checkpoint.read_bytes()))
+    return result
+
+
+def dataset_statistics(run_dir: Path) -> dict[str, list[dict[str, object]]]:
+    """Export non-sensitive scalar manifest statistics grouped by split."""
+    result: dict[str, list[dict[str, object]]] = {
+        "train": [], "validation": [], "test": [],
+    }
+    config_path = run_dir / "training_config.json"
+    config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+    for row in csv.DictReader((run_dir / "manifest.csv").open()):
+        split = row.get("split", "")
+        if split not in result:
+            continue
+        try:
+            resolution = float(row["resolution_angstrom"])
+        except (KeyError, TypeError, ValueError):
+            resolution = None
+        result[split].append({
+            "protein_id": row.get("protein_id", ""),
+            "length": len(row.get("sequence", "")),
+            "resolution_angstrom": resolution,
+            "experimental_method": row.get("experimental_method", ""),
+            "structure": dataset_structure(row),
+            "excluded_from_training": row.get("protein_id") in config.get("excluded_training_ids", []),
+        })
+    return result
+
+
+def validation_history(run_dir: Path) -> list[dict[str, float | int]]:
+    """Curated epoch-level validation diagnostics from the training log."""
+    result = []
+    for row in csv_rows(run_dir / "train_log.csv"):
+        item: dict[str, float | int] = {"epoch": int(row["epoch"])}
+        for key, value in row.items():
+            if key.startswith("validation_") and isinstance(value, (int, float)) and np.isfinite(value):
+                item[key.removeprefix("validation_")] = float(value)
+        result.append(item)
+    return result
 
 
 def aligned_residue_names(manifest_row: dict[str, str], af3_ca: np.ndarray) -> list[str]:
@@ -150,6 +273,44 @@ def write_pdb(
     path.write_text("\n".join(lines) + "\n")
 
 
+def confidence_variants(run_dir):
+    for split in ("validation", "test"):
+        for summary in sorted((run_dir / f"{split}_evaluations").glob("*/confidence_summary.json")):
+            folder = summary.parent
+            count = json.loads(summary.read_text())["proteins"]
+            if count and len(list((folder / "confidence_artifacts").glob("*.npz"))) == count:
+                yield f"{split}_{folder.name}", folder
+
+
+def confidence_values(folder, row, metrics, artifact):
+    from af3_otd.io.data import backbone_chain, aligned_indices
+
+    sequence, coords, mask = backbone_chain(PROJECT_ROOT / row["prediction_cif"], row["pred_chain"])
+    target, _, _ = backbone_chain(PROJECT_ROOT / row["target_cif"], row["target_chain"])
+    _, indices = aligned_indices(target, sequence)
+    reference = coords[indices]
+    if len(reference) != len(artifact["otd_plddt"]):
+        raise ValueError(f"Confidence alignment mismatch for {row['protein_id']}")
+    sample_path = folder / "samples" / f"00_{row['protein_id']}.npz"
+    mean = reference
+    if sample_path.exists():
+        with np.load(sample_path) as samples:
+            mean = samples["backbone_samples"].mean(axis=0)
+    for model in ("af3", "otd"):
+        for name, source in (("lddt", "plddt"), ("pae", "pae")):
+            key = f"{model}_{name}"
+            prefix = f"{model}_{source}"
+            metrics[key] = metrics[prefix + "_rho"]
+            metrics[key + "_pearson"] = metrics[prefix + "_pearson"]
+            for field, column in (("prediction", prefix + "_mean"), ("target", source + "_observed_mean")):
+                value = metrics[column]
+                metrics[f"{key}_{field}_mean"] = 1 - value / 100 if name == "lddt" else value
+    artifact.update(mean_structure=mean, reference_structure=reference, atom_mask=mask[indices],
+                    samples=metrics["samples"], has_mean=sample_path.exists(),
+                    observed_lddt_error=1 - artifact["observed_plddt"] / 100,
+                    otd_lddt_error=1 - artifact["otd_plddt"] / 100)
+
+
 def export_checkpoint(run_dir: Path, checkpoint: str, suffix: str) -> tuple[str, int]:
     root = Path(__file__).resolve().parents[1]
     model_id = run_dir.name
@@ -169,11 +330,21 @@ def export_checkpoint(run_dir: Path, checkpoint: str, suffix: str) -> tuple[str,
     summary = csv_rows(run_dir / f"evaluation_summary{suffix}.csv")
     artifact_dir = run_dir / f"evaluation_artifacts{suffix}"
 
+    folder = suffix if isinstance(suffix, Path) else None
+    if folder:
+        sys.path.insert(0, str(PROJECT_ROOT / "src"))
+        artifact_dir = folder / "confidence_artifacts"
+        evaluation = {r["protein_id"]: r for r in csv_rows(folder / "confidence_per_protein.csv")}
+        scores = json.loads((folder / "confidence_summary.json").read_text())
+        summary = [{"metric": f"{model}_{name}", "macro_rho": scores[source][model]["rho"]}
+                   for model in ("af3", "otd") for name, source in (("lddt", "plddt"), ("pae", "pae"))]
     index_rows = []
     for artifact_path in sorted(artifact_dir.glob("*.npz")):
         protein_id = artifact_path.stem
         with np.load(artifact_path) as artifact:
             values = {name: np.asarray(artifact[name]) for name in artifact.files}
+        if folder:
+            confidence_values(folder, manifest[protein_id], evaluation[protein_id], values)
         mean_structure = values["mean_structure"]
         viewer_mask = values["atom_mask"]
         length = len(mean_structure)
@@ -202,10 +373,12 @@ def export_checkpoint(run_dir: Path, checkpoint: str, suffix: str) -> tuple[str,
         payload = {
             "schema_version": 1,
             "id": protein_id,
+            "has_mean": values.get("has_mean", True),
             "length": length,
             "samples": int(values["samples"]),
             "metrics": {key: value for key, value in metrics.items() if key != "protein_id"},
             "files": {
+                "af3": dataset_structure(manifest[protein_id]),
                 "mean": f"/data/models/{dataset_id}/structures/{mean_name}",
                 "otd_plddt": f"/data/models/{dataset_id}/structures/{confidence_name}",
                 "observed_error": f"/data/models/{dataset_id}/structures/{error_name}",
@@ -214,17 +387,17 @@ def export_checkpoint(run_dir: Path, checkpoint: str, suffix: str) -> tuple[str,
                 "otd_plddt": values["otd_plddt"].round(3).tolist(),
                 "otd_lddt_error": values["otd_lddt_error"].round(5).tolist(),
                 "observed_lddt_error": values["observed_lddt_error"].round(5).tolist(),
-                "residue_dispersion": values["residue_dispersion"].round(4).tolist(),
+                "residue_dispersion": values["residue_dispersion"].round(4).tolist() if "residue_dispersion" in values else None,
                 "residue_fit_error": values["residue_fit_error"].round(4).tolist() if "residue_fit_error" in values else None,
             },
             "matrices": {
                 "af3_pae": downsample_matrix(values["af3_pae"]),
                 "otd_pae": downsample_matrix(values["otd_pae"]),
-                "pair_dispersion": downsample_matrix(values["pair_dispersion"]),
+                "pair_dispersion": downsample_matrix(values["pair_dispersion"]) if "pair_dispersion" in values else None,
                 "pair_fit_error": downsample_matrix(values["pair_fit_error"]) if "pair_fit_error" in values else None,
             },
         }
-        (proteins_dir / f"{protein_id}.json").write_text(json.dumps(payload, separators=(",", ":")))
+        (proteins_dir / f"{protein_id}.json").write_text(safe_json(payload))
         index_rows.append({
             "id": protein_id,
             "length": length,
@@ -237,9 +410,12 @@ def export_checkpoint(run_dir: Path, checkpoint: str, suffix: str) -> tuple[str,
         "proteins": index_rows,
         "summary": summary,
         "training_losses": training_losses(run_dir),
+        "dataset_statistics": dataset_statistics(run_dir),
+        "validation_history": validation_history(run_dir),
+        "model_configuration": model_configuration(run_dir),
     }
     output.mkdir(parents=True, exist_ok=True)
-    (output / "index.json").write_text(json.dumps(index, separators=(",", ":")))
+    (output / "index.json").write_text(safe_json(index))
     return dataset_id, len(index_rows)
 
 
@@ -249,11 +425,15 @@ def main() -> None:
     run_dir = Path(sys.argv[1]).resolve()
     if not run_dir.is_dir():
         raise SystemExit(f"run directory not found: {run_dir}")
-    variants = [("best", "")]
-    if (run_dir / "evaluation_artifacts_last").is_dir():
-        variants.append(("last", "_last"))
-    if not (run_dir / "evaluation_artifacts").is_dir():
-        raise SystemExit("evaluation artifacts are missing; run the test evaluation first")
+    variants = [
+        (checkpoint, suffix) for checkpoint, suffix in (("best", ""), ("last", "_last"))
+        if (run_dir / f"evaluation_artifacts{suffix}").is_dir()
+        and (run_dir / f"evaluation_per_protein{suffix}.csv").is_file()
+        and (run_dir / f"evaluation_summary{suffix}.csv").is_file()
+    ]
+    variants.extend(confidence_variants(run_dir))
+    if not variants:
+        raise SystemExit("evaluation artifacts are missing; run evaluation first")
 
     exported = [export_checkpoint(run_dir, checkpoint, suffix) for checkpoint, suffix in variants]
     root = Path(__file__).resolve().parents[1]

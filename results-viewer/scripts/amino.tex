@@ -1,0 +1,50 @@
+% Run from results-viewer with latex -output-directory=/tmp scripts/amino.tex
+% dvisvgm --no-fonts --exact --page=1-18 -o src/amino/%p.svg /tmp/amino.dvi
+\documentclass[tikz,border=4pt]{standalone}
+\usepackage{chemfig}
+\definecolor{side}{HTML}{4169E1}
+\definecolor{ink}{HTML}{162A42}
+\newcommand{\atomnode}[4]{\node (#1) at (#2,#3) {\ensuremath{\mathsf{#4}}};}
+\newcommand{\startaa}[1]{%
+\begin{tikzpicture}[x=1.36cm,y=1cm,ink,line width=.65pt,inner sep=2pt]
+\atomnode{a}{0}{0}{C}
+\atomnode{c}{-1}{0}{C}
+\atomnode{o}{-1}{1}{O}
+\atomnode{oh}{-2}{0}{HO}
+\atomnode{n}{0}{1}{#1}
+\atomnode{h}{0}{-1}{H}
+\draw (oh)--(c)--(a)--(n) (a)--(h);
+\draw[double distance=1.6pt] (c)--(o);
+\color{side}\tikzset{every node/.style={text=side}}}
+\newcommand{\aminoacid}{\startaa{NH_2}}
+\newcommand{\one}[1]{\atomnode{b}{1}{0}{#1}\draw (a)--(b);}
+\newcommand{\two}[1]{\atomnode{d}{2}{0}{#1}\draw (b)--(d);}
+\newcommand{\three}[1]{\atomnode{e}{3}{0}{#1}\draw (d)--(e);}
+\newcommand{\four}[1]{\atomnode{f}{4}{0}{#1}\draw (e)--(f);}
+\newcommand{\branch}[1]{\atomnode{br}{1}{-1}{#1}\draw (b)--(br);}
+\newcommand{\oxo}[2]{\atomnode{ox}{#2}{1}{O}\draw[double distance=1.6pt] (#1)--(ox);}
+\newcommand{\phenyl}{\one{CH_2}\draw (b)--(1.7,0)--(2.1,.94)--(2.9,.94)--(3.3,0)--(2.9,-.94)--(2.1,-.94)--(1.7,0);
+\draw (2.5,0) circle[radius=.64cm];}
+\begin{document}
+% ALA ARG ASN ASP GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TYR VAL
+\aminoacid\one{CH_3}\end{tikzpicture}
+\aminoacid\one{CH_2}\two{CH_2}\three{CH_2}\four{NH}\atomnode{g}{5}{0}{C}\atomnode{i}{5}{1}{NH}\atomnode{j}{6}{0}{NH_2}\draw(f)--(g)--(j);\draw[double distance=1.6pt](g)--(i);\end{tikzpicture}
+\aminoacid\one{CH_2}\two{C}\oxo{d}{2}\three{NH_2}\end{tikzpicture}
+\aminoacid\one{CH_2}\two{C}\oxo{d}{2}\three{OH}\end{tikzpicture}
+\aminoacid\one{CH_2}\two{CH_2}\three{C}\oxo{e}{3}\four{NH_2}\end{tikzpicture}
+\aminoacid\one{CH_2}\two{CH_2}\three{C}\oxo{e}{3}\four{OH}\end{tikzpicture}
+\aminoacid\one{H}\end{tikzpicture}
+\aminoacid\one{CH_2}\atomnode{na}{2.25}{.88}{N}\atomnode{nb}{3.1}{-.55}{NH}
+\draw (b)--(1.7,0)--(na) (3.1,.55)--(nb)--(2.25,-.88);
+\draw[double distance=1.5pt] (na)--(3.1,.55) (2.25,-.88)--(1.7,0);\end{tikzpicture}
+\aminoacid\one{CH}\branch{CH_3}\two{CH_2}\three{CH_3}\end{tikzpicture}
+\aminoacid\one{CH_2}\two{CH}\atomnode{br}{2}{-1}{CH_3}\draw(d)--(br);\three{CH_3}\end{tikzpicture}
+\aminoacid\one{CH_2}\two{CH_2}\three{CH_2}\four{CH_2}\atomnode{g}{5}{0}{NH_2}\draw(f)--(g);\end{tikzpicture}
+\aminoacid\one{CH_2}\two{CH_2}\three{S}\four{CH_3}\end{tikzpicture}
+\aminoacid\phenyl\end{tikzpicture}
+\startaa{NH}\one{CH_2}\atomnode{d}{1.63}{.76}{CH_2}\atomnode{e}{.9}{1.57}{CH_2}\draw(b)--(d)--(e)--(n);\end{tikzpicture}
+\aminoacid\one{CH_2}\two{OH}\end{tikzpicture}
+\aminoacid\one{CH}\branch{OH}\two{CH_3}\end{tikzpicture}
+\aminoacid\phenyl\atomnode{z}{4.2}{0}{OH}\draw(3.3,0)--(z);\end{tikzpicture}
+\aminoacid\one{CH}\branch{CH_3}\two{CH_3}\end{tikzpicture}
+\end{document}
