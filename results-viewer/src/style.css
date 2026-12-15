@@ -608,6 +608,7 @@ body:has(#bin-picker[open]) { overflow: hidden; }
 }
 
 .headline-scores .metric-name, .kicker .metric-name { display: inline; text-transform: none; }
-.output-notice { margin: 0 0 26px; padding: 14px 0; border-block: 1px solid var(--line); font-size: 15px; line-height: 1.4; }
+.output-notice { margin: 48px 0 0; padding: 18px 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 1.4; }
 .output-notice p { margin: 4px 0 0; }
 .output-notice a { color: royalblue; }
+.output-notice:not([hidden]) + footer { margin-top: 0; }
