@@ -1,4 +1,4 @@
-"""Export selected structures plus full validation statistics for Pages."""
+"""Export selected structures plus full test statistics for Pages."""
 import json
 import shutil
 import tempfile
@@ -7,9 +7,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / "public"
 DEMO = ROOT / "public-demo"
-MODEL = "direct_af3_signed_relative20_large_n2046_k24_e40_lr1e4_s0_confidence020"
-CHECKPOINT = "validation_epoch030_k128"
-IDS = ("7hto", "7ibr", "7zpe", "8rs7", "9i37", "9oqk", "9qnp", "9q1m", "9vp3", "9s02")
+MODEL = "simple_otd_128_s0_confidence080"
+CHECKPOINT = "test_epoch038_k128"
+IDS = "9v7c 24oq 9wxe 32oa 9w48 9v5c 9lzx 9z11 9zfx 9tov 21xq 13yb".split()
 
 
 def write(path, data):
@@ -24,20 +24,20 @@ def export(root):
     base = checkpoint["base"].lstrip("/")
     source = PUBLIC / base
     index = json.loads((source / "index.json").read_text())
-    index["validation_metrics"] = index["proteins"]
+    index["evaluation_metrics"] = index["proteins"]
     index["proteins"] = [p for p in index["proteins"] if p["id"] in IDS]
     if len(index["proteins"]) != len(IDS):
-        raise ValueError("Missing validation examples")
+        raise ValueError("Missing test examples")
     for rows in index["dataset_statistics"].values():
         for row in rows:
             if row["protein_id"] not in IDS:
                 row["structure"] = None
-    samples = ROOT.parent / "runs" / MODEL / "validation_evaluations/epoch030_k128/samples"
+    samples = ROOT.parent / "runs" / MODEL / "test_evaluations/epoch038_k128/samples"
     for row in index["proteins"]:
         pid = row["id"]
         path = Path("proteins") / (pid + ".json")
         payload = json.loads((source / path).read_text())
-        cache = ROOT / "node_modules/.cache/inspection" / MODEL / "validation/epoch030_k128" / (pid + ".json")
+        cache = ROOT / "node_modules/.cache/inspection" / MODEL / "test/epoch038_k128" / (pid + ".json")
         sample = samples / ("00_" + pid + ".npz")
         dependencies = [sample, ROOT / "scripts/consistency.py", ROOT.parent / "src/af3_otd/geometry/evaluation.py"]
         if cache.exists() and cache.stat().st_mtime > max(p.stat().st_mtime for p in dependencies):

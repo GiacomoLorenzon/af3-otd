@@ -1,4 +1,60 @@
+function simpleGraph({ hidden_dim: width, local_otd_latent_dim: local, flow_steps: steps }, block, link) {
+  const single = Math.floor(width / 2);
+  const pair = width - single;
+  function operator(x, y, label, description, signal = false) {
+    const w = Math.max(20, label.length * 8 + 10);
+    return `<g transform="translate(${x} ${y})" class="net-op${signal ? ' signal' : ''}">
+      <title>${description}</title>
+      <rect x="${-w / 2}" y="-10" width="${w}" height="20" rx="10"/>
+      <text y="4">${label}</text>
+    </g>`;
+  }
+  return `
+    <g class="net-label"><text x="300" y="20">FROZEN AF3 FEATURES</text><text x="750" y="20" fill="#3057c7">STOCHASTIC INPUT</text></g>
+    ${link('M150 97V142')}${link('M450 97V142')}${link('M450 197V242')}
+    <path class="net-link" d="M150 197V322H450V297"/>
+    ${link('M300 322V353')}
+    <path class="net-link" d="M300 408V436H150 M300 436H450"/>
+    <circle cx="300" cy="436" r="3" fill="#747975"/>
+    ${link('M150 436V461')}${link('M450 436V461')}
+    ${link('M750 97V461',true)}${link('M566 490H631',true)}
+    ${link('M750 517V561',true)}${link('M750 616V690H569',true)}
+    ${link('M150 517V661')}${link('M334 690H269',true)}
+    ${link('M150 717V851')}${link('M266 880H333')}${link('M564 880H631')}${link('M450 807V851')}
+    ${operator(150,117,'N','Normalise single features')}
+    ${operator(450,117,'N','Normalise pair features')}
+    ${operator(450,217,'μ','Mean over valid partners')}
+    ${operator(300,322,'∥','Concatenate single and pooled pair features')}
+    ${operator(380,436,'W','Project features to shift and slope')}
+    ${operator(220,436,'W','Project features before GELU')}
+    ${operator(750,400,'∫','Integrate the conditioned velocity field',true)}
+    ${operator(750,537,'−μ','Subtract the pilot mean',true)}
+    ${operator(750,653,'W','Map centred codes to gate logits',true)}
+    ${operator(660,690,'2σ','Scale the sigmoid so a zero logit gives a unit gate',true)}
+    ${operator(300,690,'⊙','Multiply hidden features and gates element by element',true)}
+    ${operator(150,782,'W','Project gated features to six rigid transform parameters')}
+    ${operator(300,880,'R, t','Rotation and translation')}
+    ${operator(600,880,'× K','Collect K transformed backbones')}
+    ${block(150,70,232,'AF3 single','L × 384','Each of the L residues has 384 frozen AF3 features.')}
+    ${block(450,70,232,'AF3 pair','L × L × 128','Each ordered residue pair has 128 frozen AF3 features.')}
+    ${block(750,70,232,'Local noise','L × ' + local,'Each ensemble member starts with independent noise at each residue.', 'noise')}
+    ${block(150,170,232,'Single projection','384 → ' + single + ' · GELU','Normalise each residue vector, then apply a linear projection and GELU.')}
+    ${block(450,170,232,'Pair projection','128 → ' + pair + ' · GELU','Normalise and project each pair separately before averaging over partners.')}
+    ${block(450,270,232,'Masked mean pooling','L × L × ' + pair + ' → L × ' + pair,'Average each row over valid partner residues. Padding contributes neither features nor weight.')}
+    ${block(300,382,232,'Concatenate',single + ' single + ' + pair + ' pair = ' + width,'The same vector feeds the hidden layer and conditions the local OTD flow. Both branches use single and pair features.')}
+    ${block(450,490,232,'Flow conditioning',width + ' → ' + local + ' shift + ' + local + ' slope','A linear map predicts a shift and a slope for each local channel. These adjust the velocity at every integration step.')}
+    ${block(750,490,232,'Conditional OTD flow',steps + ' steps · L × ' + local,'The flow transports each local draw using the residue-specific shift and slope.', 'noise')}
+    ${block(150,490,232,'Hidden layer',width + ' → ' + width + ' · GELU','A linear layer and GELU mix the single and pooled pair features before gating.', 'layer')}
+    ${block(750,590,232,'Centre local codes','16 pilot draws','Subtract the mean of 16 fixed pilot draws transported through the same conditional flow.', 'noise')}
+    ${block(450,690,232,'Gate · 2σ(logits)',local + ' → ' + width,'Project the centred codes to one logit per hidden channel. At zero, 2σ(0) = 1 leaves the channel unchanged. Negative logits attenuate it and positive logits amplify it by a factor below two.', 'noise')}
+    ${block(150,690,232,'Apply gate','Hidden × gate · L × ' + width,'Multiply the hidden features by the gate channel by channel before the output projection.', 'layer')}
+  `;
+}
+
 function directArchitecture(target, config) {
+  const simple = config.architecture === 'simple_otd';
+  const name = simple ? 'Simple OTD' : config.architecture === 'minimal_otd' ? 'Minimal OTD' : 'Direct AF3';
+  const minimal = config.architecture === 'minimal_otd';
   const { node_dim: d, edge_dim: p, regional_heads: heads, flow_steps: steps,
     otd_latent_dim: g, local_otd_latent_dim: l } = config;
   const joined = d + g + l * (1 + heads);
@@ -18,9 +74,32 @@ function directArchitecture(target, config) {
     d + ' → ' + d, 'Layer ' + i + ' transforms ' + (i === 1 ? 'the normalised residue features' : 'the preceding layer’s output') +
     '. After GELU, each channel is multiplied by its own gate. Values below one attenuate the signal and values above one amplify it.', 'layer');
   target.classList.add('direct-graph');
-  document.querySelector('#architecture-title').textContent = 'Direct AF3 · Network architecture';
-  target.innerHTML = `<svg viewBox="0 0 840 640" role="group" aria-label="Direct AF3 decoder with three gated layers">
+  document.querySelector('#architecture-title').textContent = name + ' · Network architecture';
+  target.innerHTML = `<svg viewBox="0 0 ${simple ? '900 920' : '840 640'}" role="group" aria-label="${name} decoder with ${simple || minimal ? 'one gate' : 'three gated layers'}">
     <defs>${['grey','blue'].map((name,i) => `<marker id="net-${name}" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 7 3.5 0 7Z" fill="${i ? '#4169e1' : '#747975'}"/></marker>`).join('')}</defs>
+    ${simple ? simpleGraph(config, block, link) : minimal ? `
+    <g class="net-label"><text x="280" y="17">FROZEN AF3 FEATURES</text><text x="700" y="17" fill="#3057c7">STOCHASTIC INPUT</text></g>
+    ${link('M130 87V112')}${link('M420 87V112')}${link('M700 87V112',true)}
+    ${link('M420 168V201')}${link('M700 168V201',true)}
+    ${link('M582 230H551',true)}${link('M700 257V288',true)}${link('M420 257V288',true)}
+    ${link('M130 168V317H319')}${link('M130 317V443')}
+    <circle cx="130" cy="317" r="3" fill="#747975"/>
+    ${link('M565 344V370',true)}${link('M565 425V447',true)}
+    ${link('M449 476H244',true)}${link('M130 503V581')}
+    ${link('M241 610H330')}${link('M561 610H617')}${link('M447 572V581')}
+    ${block(130,61,222,'AF3 single','L × 384','Each of the L residues has 384 frozen AF3 features.')}
+    ${block(420,61,256,'AF3 pair','L × L × 128','Each ordered residue pair has 128 frozen AF3 features.')}
+    ${block(700,61,232,'Local noise','L × ' + l,'Each residue receives its own draw. There is no global noise vector.', 'noise')}
+    ${block(130,141,222,'Single projection','384 → ' + d + ' · GELU','Normalisation, a linear projection and GELU produce the features used by both the gate network and the output path.')}
+    ${block(420,141,256,'Pair projection','128 → 1 · tanh','A bias-free projection maps each normalised pair to one signed weight. Invalid pairs are masked and each row is L²-normalised.')}
+    ${block(700,141,232,'Local OTD flow',steps + ' steps · L × ' + l,'A learned flow transforms the local noise for each ensemble member.', 'noise')}
+    ${block(700,230,232,'Centre local codes','16 pilot draws','Subtracting the mean of 16 fixed pilot draws centres the codes before both branches.', 'noise')}
+    ${block(420,230,256,'Signed regional mixing','1 head · L × ' + l,'Each residue receives a weighted sum of the centred local codes across all valid residues.', 'noise')}
+    ${block(565,317,486,'Concatenate per residue',d + ' single + ' + l + ' local + ' + l + ' regional = ' + joined,'The network combines projected AF3 features with the local and regional codes.', 'noise')}
+    ${block(565,399,232,'Gate network',joined + ' → ' + d + ' → ' + d,'Two linear projections with GELU between them produce one logit per channel.', 'noise')}
+    ${block(565,476,232,'Gate · 2σ(logits)',d + ' per residue','The scaled sigmoid gives each channel a multiplier between zero and two.', 'noise')}
+    ${block(130,476,222,'Apply gate','Single × gate · L × ' + d,'A single gate scales the projected residue features channel by channel. The result goes directly to the output projection.', 'layer')}
+    ` : `
     <g class="net-label"><text x="211" y="17">FROZEN AF3 FEATURES</text><text x="628" y="17" fill="#3057c7">STOCHASTIC INPUTS</text></g>
     ${link('M110 87V112')}${link('M316 87V112')}${link('M524 87V112',true)}${link('M730 87V112',true)}
     ${link('M316 168V185H365V201')}${link('M524 168V185H475V201',true)}
@@ -29,11 +108,11 @@ function directArchitecture(target, config) {
     ${link('M420 257V288',true)}${link('M617 141H634V288',true)}${link('M730 168V288',true)}
     ${link('M565 344V370',true)}
     ${link('M565 425V447',true)}
-    <path d="M449 472H346V399 M346 472V545" class="net-link signal"/>
-    ${[399,472,545].map(y => link('M346 ' + y + 'H244',true)).join('')}
-    <g fill="#4169e1"><circle cx="346" cy="472" r="3"/><circle cx="346" cy="545" r="3"/></g>
+    <path d="M449 472H309V399 M309 472V545" class="net-link signal"/>
+    ${[399,472,545].map(y => link('M309 ' + y + 'H244',true)).join('')}
+    <g fill="#4169e1"><circle cx="309" cy="472" r="3"/><circle cx="309" cy="545" r="3"/></g>
     ${link('M130 426V443')}${link('M130 499V516')}${link('M130 572V581')}
-    ${link('M241 610H330')}${link('M561 610H617')}${link('M493 572V581')}
+    ${link('M241 610H330')}${link('M561 610H617')}${link('M447 572V581')}
     ${block(110,61,186,'AF3 single', 'L × ' + d, 'One frozen AF3 representation per residue. L denotes the number of residues. All shapes refer to a single protein.')}
     ${block(316,61,186,'AF3 pair','L × L × ' + p,'A feature vector for every ordered pair of valid residues. The model uses all pairs.')}
     ${block(524,61,186,'Local noise','L × ' + l,'Each residue receives its own random draw for every ensemble member.', 'noise')}
@@ -47,10 +126,11 @@ function directArchitecture(target, config) {
     ${block(565,399,232,'Mask network',joined + ' → ' + d + ' → ' + (3*d),'Two linear maps with GELU between them produce three sets of gate logits for each residue.', 'noise')}
     ${block(565,476,232,'Gates · 2σ(logits)','3 × ' + d + ' per residue','The sigmoid maps each logit to a gate between zero and two after scaling. The three groups independently modulate the three hidden layers.', 'noise')}
     ${layer(1,399)}${layer(2,472)}${layer(3,545)}
-    ${block(130,610,222,'Linear output',d + ' → 6','The final projection gives three translation and three rotation parameters per residue.')}
-    ${block(493,545,232,'AF3 backbone','L × 4 × 3','The original AF3 positions of N, Cα, C and O supply the local frame and coordinates transformed by the decoder.')}
-    ${block(447,610,228,'Rigid transform','Rotation + translation','Each residue moves as one rigid unit about its α-carbon. Its four backbone atoms retain their internal distances.')}
-    ${block(723,610,204,'Ensemble','K × L × 4 × 3','Repeating the forward pass with K noise draws produces K backbones. The viewer derives pLDDT and pAE from these samples.', 'output')}
+    `}
+    ${block(simple ? 150 : 130,simple ? 880 : 610,simple ? 232 : 222,'Linear output',d + ' → 6','The final projection gives three translation and three rotation parameters per residue.')}
+    ${block(simple ? 450 : 447,simple ? 780 : 545,228,'AF3 backbone','L × 4 × 3','The original AF3 positions of N, Cα, C and O supply the local frame and coordinates transformed by the decoder.')}
+    ${block(simple ? 450 : 447,simple ? 880 : 610,228,'Rigid transform','Rotation + translation','Each residue moves as one rigid unit about its α-carbon. Its four backbone atoms retain their internal distances.')}
+    ${block(simple ? 750 : 723,simple ? 880 : 610,simple ? 232 : 204,'Ensemble','K × L × 4 × 3','Repeating the forward pass with K noise draws produces K backbones. The viewer derives pLDDT and pAE from these samples.', 'output')}
   </svg>`;
   const detail = document.querySelector('#architecture-detail');
   function select(index) {
@@ -67,7 +147,7 @@ function directArchitecture(target, config) {
       select(Number(event.target.dataset.node));
     }
   };
-  select(10);
+  select(simple || minimal ? nodes.findIndex(node => node.title === 'Apply gate') : 10);
 }
 
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -75,7 +155,7 @@ const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'
 export function architecture(target, config) {
   target.classList.remove('direct-graph');
   target.onclick = target.onkeydown = null;
-  if (config.architecture === 'direct_af3_otd') return directArchitecture(target, config);
+  if (['direct_af3_otd', 'minimal_otd', 'simple_otd'].includes(config.architecture)) return directArchitecture(target, config);
   const sparse = config.architecture === 'sparse_otd_transformer';
   const direct = sparse && config.af3_direct_features;
   const width = config.node_dim || 128, edge = config.edge_dim || 64, latent = config.otd_latent_dim || 16;

@@ -222,8 +222,9 @@
           <article>
             <h3>Confidence and ranking</h3>
             <p>The confidence penalty compares two error fields. The local field has one entry per valid residue. The pair field has one entry per supported ordered residue pair. Let $a$ be a vector of predicted errors and $b$ the corresponding experimental errors, both in $\mathbb R^n$ after masking and scaling.</p>
-            <div class="equation">$$C=\sum_{m\in\{\mathrm{local},\mathrm{pair}\}}\big[A(a_m,b_m)+R(a_m,b_m)\big]$$</div>
-            <div class="equation">$$A(a,b)=\frac{1}{n}\sum_{i=1}^{n}|a_i-b_i|$$</div>
+            <div id="confidence-full"><div class="equation">$$C=\sum_{m\in\{\mathrm{local},\mathrm{pair}\}}\big[A(a_m,b_m)+R(a_m,b_m)\big]$$</div>
+            <div class="equation">$$A(a,b)=\frac{1}{n}\sum_{i=1}^{n}|a_i-b_i|$$</div></div>
+            <div id="confidence-rank" hidden><div class="equation">$$C=R(a_{\rm local},b_{\rm local})+R(a_{\rm pair},b_{\rm pair})$$</div><p>Local and pair MAE are logged for monitoring only.</p></div>
             <p>Draw one random valid peer $j_i$ per entry within the same protein. Set $s_i=\operatorname{sign}(b_i-b_{j_i})$ and $J=\{i:s_i\ne0\}$. The ranking penalty is small when predicted differences have the correct sign.</p>
             <div class="equation">$$R(a,b)=\frac{\sum_{i\in J}\log(1+\exp[-s_i(a_i-a_{j_i})])}{\max(1,|J|)}$$</div>
             <details>
@@ -285,8 +286,8 @@
       </div>
       </div>
       <aside class="output-notice" id="demo-notice" hidden>
-        <strong>Research demo · Confidence 0.20 · Validation epoch 30</strong>
-        <p>The 3D viewer includes 10 selected examples. Six were chosen because OTD scored higher than AF3 on both pLDDT and pAE Spearman correlations. Across the full validation set, this occurred for 22 of 128 proteins.</p>
+        <strong>Research demo · Simple OTD · Epoch 38 · 128 samples per protein</strong>
+        <p>The 3D viewer includes 12 proteins spanning 69 to 457 residues, selected by length. Distribution plots cover all 256 test proteins.</p>
         <p>AlphaFold 3 outputs and adaptations are subject to the <a href="%BASE_URL%OUTPUT_TERMS_OF_USE.md">AlphaFold 3 Output Terms of Use</a>
         and <a href="%BASE_URL%Legally%20Binding%20Terms%20of%20Use.txt">binding notice</a>.
         We extract backbone coordinates, compute confidence metrics and display OTD ensemble means.

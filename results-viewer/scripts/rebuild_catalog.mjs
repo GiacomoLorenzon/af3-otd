@@ -82,7 +82,13 @@ if (await exists(legacyIndexPath)) {
   }
 }
 
-// Direct AF3 stores split-specific confidence summaries without legacy 3D exports.
+const architectureNames = {
+  direct_af3_otd: 'Direct AF3',
+  minimal_otd: 'Minimal OTD',
+  simple_otd: 'Simple OTD',
+};
+
+// Include runs with split-specific summaries but no 3D export.
 const runs = join(projectRoot, 'runs');
 for (const id of await exists(runs) ? await readdir(runs) : []) {
   const root = join(runs, id);
@@ -90,7 +96,7 @@ for (const id of await exists(runs) ? await readdir(runs) : []) {
   const configPath = join(root, 'training_config.json');
   if (!await exists(configPath)) continue;
   const config = JSON.parse(await readFile(configPath, 'utf8'));
-  if (config.architecture !== 'direct_af3_otd') continue;
+  if (!Object.hasOwn(architectureNames, config.architecture)) continue;
   const best = JSON.parse(await readFile(join(root, 'best_validation.json'), 'utf8'));
   const evaluations = [];
   for (const split of ['validation', 'test']) {
@@ -112,11 +118,11 @@ for (const model of models) {
   const configPath = join(root, 'training_config.json');
   if (!await exists(log) || !await exists(configPath)) continue;
   const config = JSON.parse(await readFile(configPath, 'utf8'));
-  if (config.architecture !== 'direct_af3_otd') continue;
-  const keys = ['architecture', 'parameter_count', 'node_dim', 'edge_dim', 'flow_steps',
+  if (!Object.hasOwn(architectureNames, config.architecture)) continue;
+  const keys = ['architecture', 'parameter_count', 'hidden_dim', 'node_dim', 'edge_dim', 'flow_steps',
     'otd_latent_dim', 'local_otd_latent_dim', 'regional_heads', 'training_samples',
     'validation_samples', 'epochs', 'learning_rate', 'seed', 'coordinate_es_family_weights',
-    'lambda_coordinate_score', 'lambda_backbone_geometry', 'lambda_confidence'];
+    'lambda_coordinate_score', 'lambda_backbone_geometry', 'lambda_confidence', 'confidence_rank_only'];
   const metrics = ['scoring_objective', 'weighted_coordinate_score', 'weighted_backbone_geometry',
     'weighted_confidence', 'peptide_cn_mae', 'ca_link_mae', 'rms_spread',
     'confidence_local_mae_scaled', 'confidence_local_rank', 'confidence_pae_mae_scaled', 'confidence_pae_rank'];
@@ -126,7 +132,8 @@ for (const model of models) {
     .map(row => Object.fromEntries(columns.filter(key => Number.isFinite(row[key])).map(key => [key, row[key]])));
   model.training = { config: Object.fromEntries(keys.map(key => [key, config[key]])), history };
   const weight = config.lambda_confidence || 0;
-  model.label = weight ? 'Direct AF3 · Confidence ' + weight.toFixed(2) : 'Direct AF3 · Baseline';
+  model.label = architectureNames[config.architecture] +
+    (config.confidence_rank_only ? ' · Ranking only ' + weight.toFixed(2) : weight ? ' · Confidence ' + weight.toFixed(2) : ' · Baseline');
 }
 models.sort((left, right) => left.label.localeCompare(right.label));
 await writeFile(join(modelsRoot, 'index.json'), JSON.stringify({ schema_version: 1, models }));

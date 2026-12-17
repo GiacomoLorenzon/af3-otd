@@ -614,3 +614,8 @@ body:has(#bin-picker[open]) { overflow: hidden; }
 .output-notice p { margin: 4px 0 0; }
 .output-notice a { color: royalblue; }
 .output-notice:not([hidden]) + footer { margin-top: 0; }
+
+.net-op rect { fill: white; stroke: #b9bfba; }
+.net-op text { fill: #414841; font-size: 13px; font-weight: 600; }
+.net-op.signal rect { fill: #f0f5ff; stroke: #90adf2; }
+.net-op.signal text { fill: #214897; }

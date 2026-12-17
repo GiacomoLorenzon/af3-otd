@@ -366,7 +366,7 @@ function statisticalPanels() {
   const revision = `${state.modelId}/${state.checkpointId}`;
   hiddenSplits.clear();
   datasetCharts();
-  const proteins = state.index.validation_metrics || state.index.proteins || [];
+  const proteins = state.index.evaluation_metrics || state.index.validation_metrics || state.index.proteins || [];
   const rows = proteins.map((row) => ({ id: row.id, x: Number(row.length), y: finite(row.metrics?.otd_lddt) ? Number(row.metrics.otd_lddt) : NaN }));
   scatter('#results-scatter', [{ name: 'OTD', color: OTD_BLUE, rows }], { x: 'Sequence length (residues)', y: 'LDDT Spearman ρ', revision, onPoint: openChartPoints });
   distribution('#results-histogram', [{ name: 'OTD', color: OTD_BLUE, rows: rows.map((row) => ({ ...row, value: row.y })) }], { x: 'LDDT Spearman ρ', y: 'Proteins', revision, onPoint: openChartPoints });

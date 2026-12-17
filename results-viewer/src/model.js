@@ -80,24 +80,31 @@ function objective(config, weight) {
   const w = config.coordinate_es_family_weights;
   render('#run-equation', '\\mathcal L_\\theta = ' + config.lambda_coordinate_score + '\\,E_{\\rm coord} + ' +
     config.lambda_backbone_geometry + '\\,G + ' + weight.toFixed(2) + '\\,C');
-  render('#scale-equation', 'E_{\\rm coord}=' + w.marginal + 'E_1+' + (w.intermediate/2) +
-    '(E_4+E_{16})+' + w.global + 'E_{\\rm all}+' + w.spatial + 'E_{\\rm near}+' + w.relative + 'E_{\\rm rel}');
+  const terms = [[w.marginal, 'E_1'], [w.intermediate / 2, '(E_4+E_{16})'],
+    [w.global, 'E_{\\rm all}'], [w.spatial, 'E_{\\rm near}'], [w.relative, 'E_{\\rm rel}']];
+  render('#scale-equation', 'E_{\\rm coord}=' + terms.filter(([value]) => value)
+    .map(([value, term]) => value + term).join('+'));
+  $('#confidence-full').hidden = Boolean(config.confidence_rank_only);
+  $('#confidence-rank').hidden = !config.confidence_rank_only;
   $('#weight-note').textContent = (weight ? 'Confidence weight λ = ' + weight.toFixed(2) + '.' : 'The baseline disables confidence supervision.') +
     ' Compare total loss within a run. Changing λ changes the scale of the objective.';
 }
 
 export function renderModel(model, index = {}) {
-  const config = model.training?.config ?? index.model_configuration ?? {};
+  const config = { ...index.model_configuration, ...model.training?.config };
   const history = model.training?.history ?? (index.training_losses?.history || []).map(row => ({
     epoch: row.epoch, scoring_objective: row.train, validation_scoring_objective: row.validation,
   }));
   const weight = config.lambda_confidence ?? 0;
-  const direct = config.architecture === 'direct_af3_otd';
+  const minimal = config.architecture === 'minimal_otd';
+  const simple = config.architecture === 'simple_otd';
+  const direct = simple || minimal || config.architecture === 'direct_af3_otd';
   architecture($('#architecture-graph'), config);
-  $('#model-architecture').textContent = direct ? 'Direct AF3 · OTD' : config.architecture || 'OTD';
+  $('#model-architecture').textContent = simple ? 'Simple OTD' : minimal ? 'Minimal OTD' : direct ? 'Direct AF3 · OTD' : config.architecture || 'OTD';
   const facts = [
     ['Parameters', config.parameter_count?.toLocaleString('en-US')],
-    ['Residue / pair width', config.node_dim && config.node_dim + ' / ' + config.edge_dim],
+    simple ? ['Single / pair projection', Math.floor(config.hidden_dim / 2) + ' / ' + Math.ceil(config.hidden_dim / 2)]
+      : ['Residue / pair width', config.node_dim && config.node_dim + ' / ' + config.edge_dim],
     ['Global / local latent', direct && config.otd_latent_dim + ' / ' + config.local_otd_latent_dim],
     ['Regional heads', config.regional_heads],
     ['Train / validation samples', config.training_samples && config.training_samples + ' / ' + config.validation_samples],
